@@ -432,7 +432,7 @@ function CountList<T extends { value: string; label: string }>({
 export default function ProjectSettingsView({ projectId }: { projectId: string }) {
   const mounted = useIsClient();
   const { projects } = useProjects();
-  const [tab, setTab] = useState<Tab>("types");
+  const [tab, setTab] = useState<Tab>("general");
   const project = projects.find((p) => p.id === projectId);
 
   if (!mounted) return <div className="h-full" />;
