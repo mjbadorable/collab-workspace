@@ -8,6 +8,7 @@ import { logActivity } from "@/lib/activity-log";
 import { useAuth } from "@/lib/auth-context";
 import { ensureCloudProject } from "@/lib/cloud-projects";
 import { normalizeIdentifier, suggestIdentifier } from "@/lib/identifier";
+import { requestBreakdown, scaffoldProject, type StarterCycle, type StarterModule } from "@/lib/project-scaffold";
 import { useProjects } from "@/lib/projects-context";
 import { useStorageTarget } from "@/lib/storage-target";
 import { addWorkItem, insertCloudWorkItem, saveWorkItems, type NewWorkItemInput, type StoredWorkItem } from "@/lib/work-items-storage";
@@ -18,10 +19,6 @@ const fieldClass =
 const iconChoices = ["pokeball", "🙂", "🚀", "📚", "🛠️", "🎮", "📊", "🧪", "🌐"];
 
 type Draft = { title: string; priority: NewWorkItemInput["priority"] };
-
-type Breakdown =
-  | { ok: true; project: { name: string; identifier: string; description: string; live_url: string; github_url: string; icon: string; functions: string[]; frontend_stack: string; backend_stack: string; is_public?: boolean }; workItems: Draft[] }
-  | { ok: false; error: string };
 
 const isHttpUrl = (value: string) => {
   if (!value) return true;
@@ -59,6 +56,8 @@ function CreateForm({ onClose }: { onClose: () => void }) {
   const [tokenOpen, setTokenOpen] = useState(false);
   const [autoPrivate, setAutoPrivate] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  // Starter modules and cycle suggested by the analysis, saved once the project has its id.
+  const [starter, setStarter] = useState<{ modules?: StarterModule[]; cycle?: StarterCycle } | null>(null);
   const [stack, setStack] = useState({ functions: [] as string[], frontend_stack: "", backend_stack: "" });
   const latest = useRef(0); // ignores a slow response once a newer analysis has started
 
@@ -72,12 +71,7 @@ function CreateForm({ onClose }: { onClose: () => void }) {
     setAnalyzing(true);
     setImportError(null);
     try {
-      const res = await fetch("/api/github-breakdown", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: trimmed, token: ghToken.trim() || undefined }),
-      });
-      const data: Breakdown = await res.json();
+      const data = await requestBreakdown(trimmed, ghToken);
       if (run !== latest.current) return;
       if (!data.ok) {
         setImportError(data.error);
@@ -92,6 +86,7 @@ function CreateForm({ onClose }: { onClose: () => void }) {
       setGithubUrl(p.github_url);
       setIcon(p.icon);
       setDrafts(data.workItems);
+      setStarter({ modules: data.suggestedModules, cycle: data.suggestedCycle });
       setStack({ functions: p.functions, frontend_stack: p.frontend_stack, backend_stack: p.backend_stack });
       // A private repository makes the project Private automatically (the switch below can still be changed).
       if (typeof p.is_public === "boolean") {
@@ -140,6 +135,9 @@ function CreateForm({ onClose }: { onClose: () => void }) {
     });
 
     logActivity({ kind: "project", title: "Project created", detail: `${project.name} (${project.identifier})` });
+
+    // Only fills what is empty, so re-creating a project keeps the modules and cycles stored under its id.
+    if (starter) scaffoldProject(project.id, starter, lead);
 
     // Pre-populate the Kanban board with the tasks discovered in the README.
     if (drafts.length > 0) {
@@ -249,6 +247,11 @@ function CreateForm({ onClose }: { onClose: () => void }) {
             )}
             {(stack.frontend_stack || stack.backend_stack) && (
               <span className="rounded-full border border-neutral-200 bg-white px-2 py-0.5 font-medium text-neutral-700">✓ Detected tech stack</span>
+            )}
+            {starter?.modules && starter.modules.length > 0 && (
+              <span className="rounded-full border border-neutral-200 bg-white px-2 py-0.5 font-medium text-neutral-700">
+                ✓ {starter.modules.length} starter modules{starter.cycle ? " + Cycle 1" : ""}
+              </span>
             )}
             {drafts.length > 0 && (
               <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">

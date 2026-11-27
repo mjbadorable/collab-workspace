@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { FLEET_PATHS, isLocalhost } from "@/lib/fleet-paths";
+import { FLEET_PATHS, isLocalhost, pickProjectRoot } from "@/lib/fleet-paths";
 
 // Read-only: this handler only ever lists directories and reads files. It never writes, never spawns a process.
 
@@ -33,7 +33,7 @@ const isDirectory = (p: string) => {
 function projectRoot(projectId: string): string | null {
   const candidates = FLEET_PATHS[projectId];
   if (!candidates) return null;
-  return candidates.find((c) => existsSync(c) && isDirectory(c)) ?? null;
+  return pickProjectRoot(candidates, isDirectory, (dir) => existsSync(/*turbopackIgnore: true*/ path.join(dir, ".git")));
 }
 
 const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);

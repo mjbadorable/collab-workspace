@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { FLEET_PATHS, isLocalhost } from "@/lib/fleet-paths";
+import { DASHBOARD_FLEET_IDS, FLEET_PATHS, isLocalhost } from "@/lib/fleet-paths";
 
 const run = promisify(execFile);
 
@@ -31,8 +31,6 @@ type GitStatusResponse = { isLocal: false } | RepoStatus | { isLocal: true; flee
 
 const CLOUD: GitStatusResponse = { isLocal: false };
 const NOT_FOUND: RepoStatus = { isLocal: true, notFound: true, repoPath: null };
-
-const FLEET_IDS = Object.keys(FLEET_PATHS);
 
 // Returns null when git itself fails (not a repo, no git on PATH, no upstream, no commits yet), so every
 // caller decides what the absence of that answer means rather than the request blowing up.
@@ -138,7 +136,7 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
 
   if (params.get("all") === "true") {
-    const entries = await Promise.all(FLEET_IDS.map(async (id) => [id, await repoStatus(id)] as const));
+    const entries = await Promise.all(DASHBOARD_FLEET_IDS.map(async (id) => [id, await repoStatus(id)] as const));
     return Response.json({ isLocal: true, fleet: Object.fromEntries(entries) } satisfies GitStatusResponse);
   }
 

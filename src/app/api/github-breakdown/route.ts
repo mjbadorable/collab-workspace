@@ -1,5 +1,6 @@
 import { isLocalhost } from "@/lib/fleet-paths";
 import { suggestIdentifier } from "@/lib/identifier";
+import type { StarterCycle, StarterModule } from "@/lib/project-scaffold";
 
 const TIMEOUT_MS = 8000;
 const MAX_README_CHARS = 200_000;
@@ -53,8 +54,11 @@ const prettify = (repo: string) =>
     .trim()
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
+// Fenced code blocks, where a "# comment" is not a heading.
+const CODE_FENCE = /^ {0,3}(```|~~~)[\s\S]*?^ {0,3}\1[^\n]*$/gm;
+
 function readmeName(readme: string): string | null {
-  const heading = readme.match(/^#\s+(.+)$/m)?.[1];
+  const heading = readme.replace(CODE_FENCE, "").match(/^#\s+(.+)$/m)?.[1];
   if (!heading) return null;
   const name = stripEmoji(stripMarkdown(heading)).replace(/\s*\(.*?\)\s*/g, " ").trim();
   return name && name.length <= 50 ? name : null;
@@ -163,6 +167,10 @@ const FRONTEND_DEPS: Tech[] = [
   { pkg: "@xyflow/react", label: "React Flow" },
   { pkg: "framer-motion", label: "Framer Motion" },
   { pkg: "pdfjs-dist", label: "PDF.js" },
+  { pkg: "pdf-lib", label: "pdf-lib" },
+  { pkg: "jspdf", label: "jsPDF" },
+  { pkg: "lucide-react", label: "Lucide" },
+  { pkg: "@vercel/analytics", label: "Vercel Analytics" },
 ];
 
 const BACKEND_DEPS: Tech[] = [
@@ -178,7 +186,17 @@ const BACKEND_DEPS: Tech[] = [
   { pkg: "pg", label: "PostgreSQL" },
   { pkg: "drizzle-orm", label: "Drizzle ORM" },
   { pkg: "xlsx", label: "SheetJS (Excel)" },
+  { pkg: "convex", label: "Convex" },
+  { pkg: "@clerk/nextjs", label: "Clerk" },
+  { pkg: "@clerk/clerk-react", label: "Clerk" },
+  { pkg: "zod", label: "Zod" },
+  // OpenCV ships to the web as WASM under several package names.
+  { pkg: "@techstark/opencv-js", label: "OpenCV (WASM)" },
+  { pkg: "opencv.js", label: "OpenCV (WASM)" },
+  { pkg: "opencv-wasm", label: "OpenCV (WASM)" },
+  { pkg: "opencv", label: "OpenCV (WASM)" },
   { pkg: "vitest", label: "Vitest" },
+  { pkg: "@playwright/test", label: "Playwright" },
 ];
 
 // README mentions catch stacks that have no package.json (or deps pulled from a CDN).
@@ -193,6 +211,11 @@ const README_FRONTEND: [RegExp, string][] = [
   [/\btypescript\b/i, "TypeScript"],
   [/\bzustand\b/i, "Zustand"],
   [/\bradix\b/i, "Radix UI"],
+  [/\bframer[- ]motion\b/i, "Framer Motion"],
+  [/\bpdf-lib\b/i, "pdf-lib"],
+  [/\bjspdf\b/i, "jsPDF"],
+  [/\blucide\b/i, "Lucide"],
+  [/\bvercel (?:web )?analytics\b/i, "Vercel Analytics"],
 ];
 const README_BACKEND: [RegExp, string][] = [
   [/\bdexie\b/i, "IndexedDB (Dexie.js)"],
@@ -206,6 +229,12 @@ const README_BACKEND: [RegExp, string][] = [
   [/\bsqlite\b/i, "SQLite"],
   [/\bsheetjs\b/i, "SheetJS (Excel)"],
   [/\bvitest\b/i, "Vitest"],
+  // "convex hull" is geometry, and a lower-case "clerk" is a person.
+  [/\bconvex\b(?!\s+(?:hull|polygon|set|function|optimi[sz]ation))/i, "Convex"],
+  [/\bClerk\b/, "Clerk"],
+  [/\bzod\b/i, "Zod"],
+  [/\bopencv/i, "OpenCV (WASM)"],
+  [/\bplaywright\b/i, "Playwright"],
 ];
 
 const major = (range: string) => range.match(/\d+/)?.[0] ?? "";
@@ -241,6 +270,37 @@ function mergeReadme(found: string[], readme: string, patterns: [RegExp, string]
   }
   return out;
 }
+
+// ---------------------------------------------------------------- starter structure
+
+const TESTING_LABEL = /^(vitest|playwright|jest|cypress|testing library)\b/i;
+// Test tools that have no stack label of their own but still mean the project has a testing layer.
+const TESTING_PACKAGES: Tech[] = [
+  { pkg: "jest", label: "Jest" },
+  { pkg: "cypress", label: "Cypress" },
+  { pkg: "@testing-library/react", label: "Testing Library" },
+];
+
+// Two or three modules, one per detected layer, so a new project does not open on empty Modules and Cycles tabs.
+function suggestModules(frontend: string[], backend: string[], pkgJson: string): StarterModule[] {
+  const list = (items: string[]) => items.slice(0, 4).join(", ");
+  const testing = [...backend.filter((label) => TESTING_LABEL.test(label)), ...fromPackage(pkgJson, TESTING_PACKAGES)];
+  const services = backend.filter((label) => !TESTING_LABEL.test(label));
+  const modules: StarterModule[] = [];
+  if (frontend.length) modules.push({ name: "Frontend & UI", icon: "🎨", description: `Screens, components and styling (${list(frontend)}).` });
+  if (services.length) modules.push({ name: "Backend & Data", icon: "🗄️", description: `Data, services and integrations (${list(services)}).` });
+  if (testing.length) modules.push({ name: "Testing & Verification", icon: "🧪", description: `Automated checks (${list(testing)}).` });
+  if (modules.length === 0) modules.push({ name: "Core Features", icon: "📦", description: "The project's main functionality." });
+  if (modules.length < 2) modules.push({ name: "Release & Quality", icon: "🚀", description: "Build, verification and deployment." });
+  return modules.slice(0, 3);
+}
+
+const STARTER_CYCLE: StarterCycle = {
+  name: "Cycle 1: Core Build & Verification",
+  description: "Starter cycle: get the core features built and verified.",
+  status: "active",
+  durationDays: 14,
+};
 
 async function fetchWithTimeout(url: string, headers: HeadersInit) {
   return fetch(url, { headers, cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -342,7 +402,16 @@ async function analyze(rawUrl: string, requestToken: string, request: Request): 
 
   // Anything fetched with a token, and any private repo's metadata, must never sit in a shared edge cache.
   const cacheControl = token || meta.private ? "private, no-store" : "public, s-maxage=120, stale-while-revalidate=600";
-  return Response.json({ ok: true, project, workItems: extractWorkItems(todos, features) }, { headers: { "Cache-Control": cacheControl } });
+  return Response.json(
+    {
+      ok: true,
+      project,
+      workItems: extractWorkItems(todos, features),
+      suggestedModules: suggestModules(frontend, backend, packageJson),
+      suggestedCycle: STARTER_CYCLE,
+    },
+    { headers: { "Cache-Control": cacheControl } }
+  );
 }
 
 // ?url=<repo>: public repos (and private ones when the server has its own GITHUB_TOKEN, on this machine).

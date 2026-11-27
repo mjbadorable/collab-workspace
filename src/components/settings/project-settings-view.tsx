@@ -13,6 +13,7 @@ import { getWebhookUrl, sendWebhookAlert, setWebhookUrl } from "@/lib/webhook";
 import { fetchMembers, type Member } from "@/lib/members";
 import { initials, mockUser } from "@/lib/mock-data";
 import type { ProjectRecord } from "@/lib/projects";
+import RestructureFromGitHub from "./restructure-from-github";
 import { useWorkspacePermissions } from "@/lib/use-permissions";
 import { useProjects } from "@/lib/projects-context";
 import type { StoredWorkItem } from "@/lib/work-items-storage";
@@ -130,6 +131,8 @@ function General({ project }: { project: ProjectRecord }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // The form's fields are uncontrolled: bumping this remounts it, so it shows what a re-analysis just saved.
+  const [formVersion, setFormVersion] = useState(0);
   const { user } = useAuth();
   const { current } = useWorkspaces();
   const { isAdmin, loading: permsLoading } = useWorkspacePermissions(user && current ? current.id : null);
@@ -159,7 +162,7 @@ function General({ project }: { project: ProjectRecord }) {
   return (
     <div className="space-y-6">
       <h2 className="text-base font-semibold">General</h2>
-      <form onSubmit={save} className="grid max-w-lg gap-4">
+      <form key={formVersion} onSubmit={save} className="grid max-w-lg gap-4">
         <div>
           <label htmlFor="ps-name" className="mb-1 block text-xs font-medium text-neutral-600">Name</label>
           <input id="ps-name" name="name" required maxLength={80} defaultValue={project.name} className={fieldClass} />
@@ -201,6 +204,17 @@ function General({ project }: { project: ProjectRecord }) {
           </button>
         </div>
       </form>
+
+      {project.github_url && (
+        <RestructureFromGitHub
+          project={project}
+          onApplied={() => {
+            setSaved(false);
+            setError(null);
+            setFormVersion((v) => v + 1);
+          }}
+        />
+      )}
 
       <WebhookAlerts key={project.id} project={project} />
 
