@@ -348,13 +348,27 @@ export function subscribeWorkItems(projectUuid: string, viewer: Viewer | null, h
   return channel;
 }
 
+// "storage" only fires in other tabs, so code that saves cards outside a board announces it to this tab's views.
+const CHANGED_EVENT = "collab-workspace:work-items-changed";
+
+export function announceWorkItems(projectId: string): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: projectId }));
+}
+
 // Local preview: other tabs on the same browser write the same localStorage key, which fires "storage" here.
 export function subscribeLocalWorkItems(projectId: string, onItems: (items: StoredWorkItem[]) => void): () => void {
-  const handler = (e: StorageEvent) => {
-    if (e.key === storageKey(projectId)) onItems(loadWorkItems(projectId));
+  const onStorage = (e: Event) => {
+    if ((e as StorageEvent).key === storageKey(projectId)) onItems(loadWorkItems(projectId));
   };
-  window.addEventListener("storage", handler);
-  return () => window.removeEventListener("storage", handler);
+  const onChanged = (e: Event) => {
+    if ((e as CustomEvent<string>).detail === projectId) onItems(loadWorkItems(projectId));
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(CHANGED_EVENT, onChanged);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(CHANGED_EVENT, onChanged);
+  };
 }
 
 export function unsubscribeWorkItems(channel: ReturnType<typeof subscribeWorkItems>): void {

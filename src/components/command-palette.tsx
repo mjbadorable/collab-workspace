@@ -78,6 +78,7 @@ function PaletteBody({
         ["Process Flowcharts", "/diagrams?category=user"],
         ["Analytics", "/dashboards"],
         ["Source Code", "/source"],
+        ["Code Review", "/reviews"],
         ["Settings", "/settings"],
       ];
       for (const [view, path] of views) {

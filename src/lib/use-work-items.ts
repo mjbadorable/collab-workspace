@@ -103,6 +103,15 @@ async function upgradeCollabCloudProject(
   return changed ? fetchCloudWorkItems(projectUuid) : current;
 }
 
+// The cloud board as its first visit leaves it: fetched, then seeded or upgraded. Anything that adds a card from
+// outside the board opens it this way first, because a board that is no longer empty is never seeded.
+export async function loadCloudBoard(projectUuid: string, projectId: string, isCancelled: () => boolean): Promise<StoredWorkItem[]> {
+  const rows = await fetchCloudWorkItems(projectUuid);
+  return rows.length === 0
+    ? seedEmptyCloudProject(projectUuid, projectId, rows, isCancelled)
+    : upgradeCollabCloudProject(projectUuid, projectId, rows, isCancelled);
+}
+
 // One project's work items. With a workspaceId they live in Supabase (and stay live via Realtime, with presence);
 // without one they live in localStorage and sync across tabs. The source is fixed for the hook's lifetime, so
 // callers remount it (key) when the workspace changes.
@@ -155,18 +164,32 @@ export function useWorkItems(projectId: string, workspaceId: string | null, view
   // Local preview saves every change. Signed in, the cloud copy is mirrored to the same local key as a read cache
   // (the command palette, the portfolio view and the node inspector read it), but only after a successful fetch,
   // so a failed load can never overwrite the cache with an empty list.
+  // Each version of the list is written once. React also re-runs effects without a change (a page you left is kept
+  // hidden, then shown again), and writing the old list then would erase cards added in the meantime.
+  const persisted = useRef<StoredWorkItem[] | null>(null);
   useEffect(() => {
-    if (items && (!workspaceId || cloudSynced.current)) saveWorkItems(projectId, items);
+    if (!items || items === persisted.current || (workspaceId && !cloudSynced.current)) return;
+    persisted.current = items;
+    saveWorkItems(projectId, items);
   }, [workspaceId, projectId, items]);
 
-  // Local preview: another tab saved this project's items.
+  // Local preview: another tab, or another part of this one, saved this project's items.
   useEffect(() => {
     if (workspaceId) return;
-    return subscribeLocalWorkItems(projectId, (next) => {
+    const apply = (next: StoredWorkItem[]) => {
       const before = itemsRef.current ?? [];
-      flash(next.filter((n) => !before.some((b) => b.id === n.id && sameContent(b, n))).map((n) => n.id));
+      const differing = next.filter((n) => !before.some((b) => b.id === n.id && sameContent(b, n)));
+      if (differing.length === 0 && next.length === before.length) return;
+      flash(differing.map((n) => n.id));
       setItems(next);
-    });
+    };
+    // A view that was hidden heard nothing meanwhile, so it re-reads each time it starts listening again.
+    const catchUp = setTimeout(() => apply(loadWorkItems(projectId)), 0);
+    const unsubscribe = subscribeLocalWorkItems(projectId, apply);
+    return () => {
+      clearTimeout(catchUp);
+      unsubscribe();
+    };
   }, [workspaceId, projectId, flash]);
 
   const reload = useCallback(async () => {
@@ -222,9 +245,7 @@ export function useWorkItems(projectId: string, workspaceId: string | null, view
             if (!cancelled) setActiveUsers(viewers);
           },
         });
-        let rows = await fetchCloudWorkItems(pid);
-        if (rows.length === 0) rows = await seedEmptyCloudProject(pid, projectId, rows, () => cancelled);
-        else rows = await upgradeCollabCloudProject(pid, projectId, rows, () => cancelled);
+        const rows = await loadCloudBoard(pid, projectId, () => cancelled);
         if (!cancelled) {
           cloudSynced.current = true;
           saveWorkItems(projectId, rows);

@@ -25,6 +25,7 @@ const TAB_GROUPS: { label: string; tabs: { label: string; slug: string }[] }[] =
       { label: "Cycles", slug: "cycles" },
       { label: "Modules", slug: "modules" },
       { label: "Source Code", slug: "source" },
+      { label: "Code Review", slug: "reviews" },
     ],
   },
   {
@@ -135,11 +136,11 @@ export default function ProjectHeader({ project }: { project: ProjectRecord }) {
         </div>
       </div>
 
-      <nav aria-label={`${project.name} sections`} className="mt-3 flex items-end gap-5 overflow-x-auto px-6 pb-2.5">
+      <nav aria-label={`${project.name} sections`} className="mt-3 flex items-end gap-3 overflow-x-auto px-6 pb-2.5 2xl:gap-5">
         {TAB_GROUPS.map((group) => (
           <div key={group.label} role="group" aria-label={group.label} className="shrink-0">
             <p className="px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">{group.label}</p>
-            <ul className="flex gap-1">
+            <ul className="flex gap-0.5 2xl:gap-1">
               {group.tabs.map((tab) => {
                 const active = isActive(tab.slug);
                 return (
@@ -147,7 +148,7 @@ export default function ProjectHeader({ project }: { project: ProjectRecord }) {
                     <Link
                       href={hrefOf(tab.slug)}
                       aria-current={active ? "page" : undefined}
-                      className={`block whitespace-nowrap rounded-full px-3 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 ${
+                      className={`block whitespace-nowrap rounded-full px-2 py-1 text-xs 2xl:px-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 ${
                         active
                           ? "bg-red-600 font-semibold text-white shadow-xs"
                           : "font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"

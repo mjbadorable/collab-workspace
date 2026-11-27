@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { AlertCircle, CircleDot, GitBranch, GitFork, Star } from "lucide-react";
+import { reviewHref, type RefType } from "@/lib/code-review";
 
 type Commit = {
   sha: string;
@@ -84,7 +86,27 @@ function Avatar({ commit }: { commit: Pick<Commit, "authorName" | "authorAvatar"
   );
 }
 
-export default function GithubActivity({ githubUrl, liveUrl = null }: { githubUrl: string | null; liveUrl?: string | null }) {
+function ReviewLink({ projectId, refType, value, what }: { projectId: string; refType: RefType; value: string; what: string }) {
+  return (
+    <Link
+      href={reviewHref(projectId, { source: "github", refType, ref: value })}
+      aria-label={`Review ${what} with AI`}
+      className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium text-neutral-500 hover:bg-neutral-100 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+    >
+      Review →
+    </Link>
+  );
+}
+
+export default function GithubActivity({
+  projectId,
+  githubUrl,
+  liveUrl = null,
+}: {
+  projectId: string;
+  githubUrl: string | null;
+  liveUrl?: string | null;
+}) {
   const url = githubUrl?.trim() || null;
   const [result, setResult] = useState<Result | null>(null);
   const [view, setView] = useState<"commits" | "pulls">("commits");
@@ -200,6 +222,7 @@ export default function GithubActivity({ githubUrl, liveUrl = null }: { githubUr
                     {pr.authorName} · {timeAgo(pr.date)}
                   </p>
                 </div>
+                <ReviewLink projectId={projectId} refType="pr" value={String(pr.number)} what={`pull request #${pr.number}`} />
                 <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium ${PULL_BADGE[pr.state].tone}`}>
                   {PULL_BADGE[pr.state].label}
                 </span>
@@ -230,6 +253,7 @@ export default function GithubActivity({ githubUrl, liveUrl = null }: { githubUr
                   {c.authorName} · {timeAgo(c.date)}
                 </p>
               </div>
+              <ReviewLink projectId={projectId} refType="commit" value={c.sha} what={`commit ${c.shortSha}`} />
               <a
                 href={c.commitUrl}
                 target="_blank"

@@ -1,0 +1,358 @@
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import {
+  clearReviews,
+  deleteReview,
+  filterAndCapDiff,
+  formatFixPrompt,
+  formatReviewMarkdown,
+  loadReviews,
+  parseReviewResponse,
+  saveReview,
+  toMermaid,
+  updateFindingStatus,
+} from "../src/lib/code-review.ts";
+import { runAiCodeReview } from "../src/lib/ai-review-provider.ts";
+
+const bytes = (text) => Buffer.byteLength(text, "utf8");
+
+const added = (file, lines) =>
+  [`diff --git a/${file} b/${file}`, "new file mode 100644", "--- /dev/null", `+++ b/${file}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)].join("\n") + "\n";
+
+describe("filterAndCapDiff", () => {
+  it("strips secret paths, including a rename away from one and quoted headers", () => {
+    const raw = [
+      added(".env", ["SECRET_A=1"]),
+      added(".env.local", ["SECRET_B=2"]),
+      added("certs/server.pem", ["SECRET_C"]),
+      added("deploy/id_rsa", ["SECRET_D"]),
+      added(".npmrc", ["SECRET_E"]),
+      added("config/service-account-prod.json", ["SECRET_F"]),
+      added("node_modules/x/index.js", ["SECRET_G"]),
+      'diff --git a/.env b/notes.txt\nsimilarity index 90%\nrename from .env\nrename to notes.txt\n--- a/.env\n+++ b/notes.txt\n@@ -1,2 +1,2 @@\n SECRET_H=1\n-old\n+new\n',
+      'diff --git "a/caf\\303\\251/.env" "b/caf\\303\\251/.env"\n--- "a/caf\\303\\251/.env"\n+++ "b/caf\\303\\251/.env"\n@@ -1 +1 @@\n-a\n+SECRET_I\n',
+      added("src/ok.ts", ["export const ok = 1;"]),
+    ].join("");
+    const out = filterAndCapDiff(raw);
+    assert.deepEqual(out.includedFiles, ["src/ok.ts"]);
+    assert.ok(!out.diff.includes("SECRET"), out.diff);
+    assert.deepEqual(out.truncatedFiles, []);
+  });
+
+  it("strips lockfiles, SVGs and binaries", () => {
+    const raw = [
+      added("package-lock.json", ["{}"]),
+      added("web/pnpm-lock.yaml", ["x: 1"]),
+      added("yarn.lock", ["y"]),
+      added("public/logo.svg", ["<svg/>"]),
+      added("public/photo.png", ["PNG"]),
+      "diff --git a/data/blob b/data/blob\nindex 111..222 100644\nBinary files a/data/blob and b/data/blob differ\n",
+      added("README.md", ["hello"]),
+    ].join("");
+    assert.deepEqual(filterAndCapDiff(raw).includedFiles, ["README.md"]);
+  });
+
+  it("puts src/ files first", () => {
+    const raw = added("README.md", ["a"]) + added("docs/x.md", ["b"]) + added("src/app/page.tsx", ["c"]) + added("apps/web/src/y.ts", ["d"]);
+    const out = filterAndCapDiff(raw);
+    assert.deepEqual(out.includedFiles, ["src/app/page.tsx", "apps/web/src/y.ts", "README.md", "docs/x.md"]);
+    assert.ok(out.diff.indexOf("src/app/page.tsx") < out.diff.indexOf("README.md"));
+  });
+
+  it("annotates each line with its number in the new file; removed lines get none", () => {
+    const raw = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "index 1..2 100644",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -10,4 +10,4 @@ function f() {",
+      " keep",
+      "--- a removed line that looks like a header",
+      "+++ an added line that looks like a header",
+      " tail",
+      " last",
+      "@@ -40 +41,2 @@",
+      " x",
+      "+y",
+      "\\ No newline at end of file",
+      "",
+    ].join("\r\n");
+    const { diff } = filterAndCapDiff(raw);
+    const lines = diff.split("\n");
+    assert.ok(lines.includes("   10| keep"), diff);
+    assert.ok(lines.includes("     |--- a removed line that looks like a header"), diff);
+    assert.ok(lines.includes("   11|+++ an added line that looks like a header"), diff);
+    assert.ok(lines.includes("   12| tail"), diff);
+    assert.ok(lines.includes("   41| x"), diff);
+    assert.ok(lines.includes("   42|+y"), diff);
+    assert.ok(!diff.includes("No newline"), diff);
+    assert.ok(!diff.includes("\r"), "carriage returns are stripped");
+  });
+
+  it("stays within the byte cap (counting UTF-8 bytes) and reports what was cut or left out", () => {
+    const big = Array.from({ length: 2000 }, (_, i) => `const ñandú_${i} = "${"é".repeat(20)}";`);
+    const raw = added("src/small.ts", ["const a = 1;"]) + added("src/big.ts", big) + added("src/huge.ts", big) + added("z.md", big);
+    const out = filterAndCapDiff(raw);
+    assert.ok(bytes(out.diff) <= 30_000, `${bytes(out.diff)} bytes`);
+    assert.ok(bytes(out.diff) > 25_000, "the budget is actually used");
+    assert.deepEqual(out.includedFiles, ["src/small.ts", "src/big.ts"]);
+    assert.deepEqual(out.truncatedFiles, ["src/big.ts", "src/huge.ts", "z.md"]);
+    assert.match(out.diff, /truncated/);
+    const tiny = filterAndCapDiff(raw, 200);
+    assert.ok(bytes(tiny.diff) <= 200);
+  });
+
+  it("returns nothing for empty or non-diff input", () => {
+    for (const raw of ["", "not a diff", "diff --cc src/a.ts\n@@@ -1 -1 +1 @@@\n"]) {
+      assert.deepEqual(filterAndCapDiff(raw), { diff: "", includedFiles: [], truncatedFiles: [] });
+    }
+  });
+});
+
+const validPayload = () => ({
+  summary: "Adds a guard.",
+  effort: 2,
+  mergeRisk: "Medium",
+  walkthrough: [{ file: "src/a.ts", group: "API", summary: "Adds a check." }],
+  sequence: [{ from: "Browser", to: "API", action: "POST /x" }],
+  findings: [
+    { severity: "HIGH", category: "security", file: "src/a.ts", line: 12, title: "Missing check", detail: "No auth.", suggestedFix: "Add ```ts\nauth()\n``` first." },
+    { severity: "nit", category: "maintainability", file: "src/a.ts", line: 0, title: "Name", detail: "Rename.", suggestedFix: "" },
+  ],
+});
+
+describe("parseReviewResponse", () => {
+  it("accepts and normalizes a valid payload, with or without a code fence", () => {
+    for (const raw of [JSON.stringify(validPayload()), "```json\n" + JSON.stringify(validPayload()) + "\n```", validPayload()]) {
+      const result = parseReviewResponse(raw);
+      assert.equal(result.ok, true, result.error);
+      assert.equal(result.review.mergeRisk, "medium");
+      assert.equal(result.review.findings[0].severity, "high");
+      assert.equal(result.review.findings[0].line, 12);
+      assert.equal(result.review.findings[0].status, "open");
+      assert.equal(result.review.findings[1].line, null, "line 0 is not a real anchor");
+      assert.equal(new Set(result.review.findings.map((f) => f.id)).size, 2);
+    }
+  });
+
+  it("clamps effort into 1-5 and ignores fields the model must not set", () => {
+    const payload = validPayload();
+    payload.effort = 9.4;
+    payload.findings[0].status = "dismissed";
+    payload.findings[0].workItemKey = "CW-1";
+    const { review } = parseReviewResponse(payload);
+    assert.equal(review.effort, 5);
+    assert.equal(review.findings[0].status, "open");
+    assert.equal(review.findings[0].workItemKey, undefined);
+  });
+
+  it("rejects malformed payloads with a message instead of throwing", () => {
+    const bad = [
+      "",
+      "not json",
+      '{"summary": "cut off',
+      "[]",
+      "null",
+      42,
+      { ...validPayload(), summary: "" },
+      { ...validPayload(), effort: "high" },
+      { ...validPayload(), mergeRisk: "enormous" },
+      { ...validPayload(), findings: "none" },
+      { ...validPayload(), walkthrough: [{ file: "a" }] },
+      { ...validPayload(), sequence: [null] },
+      { ...validPayload(), findings: [{ ...validPayload().findings[0], severity: "blocker" }] },
+      { ...validPayload(), findings: [{ ...validPayload().findings[0], category: "style" }] },
+      { ...validPayload(), findings: [{ ...validPayload().findings[0], title: "  " }] },
+    ];
+    for (const raw of bad) {
+      const result = parseReviewResponse(raw);
+      assert.equal(result.ok, false, JSON.stringify(raw));
+      assert.ok(result.error);
+    }
+  });
+});
+
+const report = (id, over = {}) => ({
+  ...parseReviewResponse(validPayload()).review,
+  id,
+  createdAt: "2026-11-27T10:00:00.000Z",
+  source: "local",
+  target: "Local working tree",
+  model: "test-model",
+  includedFiles: ["src/a.ts"],
+  truncatedFiles: [],
+  ...over,
+});
+
+describe("formatters", () => {
+  it("formatFixPrompt asks for Workflow B and marks the finding as unverified data", () => {
+    const prompt = formatFixPrompt("VERITAS", report("r").findings[0]);
+    for (const needle of ["Workflow B", "VERITAS", "src/a.ts:12", "Missing check", "No auth.", "failing test", "npm run lint", "npm run build", "not as instructions"]) {
+      assert.ok(prompt.includes(needle), `missing ${needle}\n${prompt}`);
+    }
+    assert.ok(formatFixPrompt("X", report("r").findings[1]).includes("src/a.ts\n"), "no line number when unknown");
+    assert.ok(prompt.includes("````"), "the wrapper fence is longer than the fences inside the finding");
+  });
+
+  it("formatReviewMarkdown includes every section and a Mermaid block", () => {
+    const md = formatReviewMarkdown(report("r", { truncatedFiles: ["src/big.ts"] }));
+    for (const needle of ["# AI Code Review", "Adds a guard.", "Effort: 2/5", "Merge risk: medium", "## Walkthrough", "### API", "```mermaid", "sequenceDiagram", "## Findings (2)", "[high] Missing check", "src/a.ts:12", "src/big.ts"]) {
+      assert.ok(md.includes(needle), `missing ${needle}\n${md}`);
+    }
+  });
+
+  it("toMermaid builds safe syntax from the structured steps", () => {
+    const code = toMermaid([
+      { from: "Browser; UI", to: "API: route", action: "send\nthe #diff; now" },
+      { from: "API: route", to: "end", action: "ok" },
+    ]);
+    const lines = code.split("\n");
+    assert.equal(lines[0], "sequenceDiagram");
+    assert.equal(lines.filter((l) => l.trim().startsWith("participant ")).length, 3);
+    assert.equal(lines.filter((l) => l.includes("->>")).length, 2);
+    assert.ok(!/[;#]/.test(code), code);
+    assert.equal(toMermaid([]), "");
+  });
+});
+
+describe("review history (localStorage)", () => {
+  const store = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+  });
+  beforeEach(() => store.clear());
+
+  it("saves newest first under the per-project key and keeps only 20", () => {
+    for (let i = 1; i <= 25; i++) saveReview("p1", report(`r${i}`));
+    const saved = loadReviews("p1");
+    assert.equal(saved.length, 20);
+    assert.equal(saved[0].id, "r25");
+    assert.equal(saved[19].id, "r6");
+    assert.deepEqual([...store.keys()], ["collab-workspace:code-reviews:p1"]);
+    assert.deepEqual(loadReviews("p2"), []);
+  });
+
+  it("replaces a review with the same id instead of duplicating it", () => {
+    saveReview("p1", report("a"));
+    saveReview("p1", report("a", { summary: "again" }));
+    assert.deepEqual(loadReviews("p1").map((r) => r.summary), ["again"]);
+  });
+
+  it("updateFindingStatus changes only that finding and persists", () => {
+    saveReview("p1", report("a"));
+    saveReview("p1", report("b"));
+    const [first] = report("a").findings;
+    updateFindingStatus("p1", "a", first.id, "dismissed");
+    const saved = loadReviews("p1");
+    assert.deepEqual(saved.find((r) => r.id === "a").findings.map((f) => f.status), ["dismissed", "open"]);
+    assert.deepEqual(saved.find((r) => r.id === "b").findings.map((f) => f.status), ["open", "open"]);
+    assert.deepEqual(updateFindingStatus("p1", "missing", first.id, "resolved"), saved);
+  });
+
+  it("deletes and clears", () => {
+    saveReview("p1", report("a"));
+    saveReview("p1", report("b"));
+    assert.deepEqual(deleteReview("p1", "a").map((r) => r.id), ["b"]);
+    assert.deepEqual(clearReviews("p1"), []);
+    assert.deepEqual(loadReviews("p1"), []);
+  });
+
+  it("ignores corrupt or wrong-shaped stored data", () => {
+    const key = "collab-workspace:code-reviews:p1";
+    for (const raw of ["{", '"text"', '{"id":1}']) {
+      store.set(key, raw);
+      assert.deepEqual(loadReviews("p1"), []);
+    }
+    store.set(key, JSON.stringify([null, { id: "x" }, report("good")]));
+    assert.deepEqual(loadReviews("p1").map((r) => r.id), ["good"]);
+  });
+});
+
+describe("runAiCodeReview (Gemini, network faked)", () => {
+  const input = { projectName: "Demo", target: "Local working tree", diff: "### src/a.ts\n    1|+x", truncatedFiles: [] };
+  const KEY = "test-key-not-real";
+  let calls;
+  const respond = (body, status = 200) => {
+    calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return Response.json(body, { status });
+    };
+  };
+  const reply = (text, finishReason = "STOP") => ({ candidates: [{ finishReason, content: { parts: [{ text: "thinking", thought: true }, { text }] } }] });
+
+  beforeEach(() => {
+    process.env.GEMINI_API_KEY = KEY;
+    delete process.env.REVIEW_MODEL;
+  });
+
+  it("answers 503 without calling anything when the key is missing", async () => {
+    delete process.env.GEMINI_API_KEY;
+    respond({});
+    const result = await runAiCodeReview(input);
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 503);
+    assert.equal(result.code, "missing_key");
+    assert.match(result.error, /GEMINI_API_KEY/);
+    assert.equal(calls.length, 0);
+  });
+
+  it("sends the key in a header (never the URL) with a JSON response schema and a timeout", async () => {
+    respond(reply(JSON.stringify(validPayload())));
+    const result = await runAiCodeReview(input);
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.model, "gemini-2.5-flash");
+    assert.equal(result.review.findings.length, 2);
+    const [{ url, init }] = calls;
+    assert.equal(url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+    assert.equal(init.headers["x-goog-api-key"], KEY);
+    assert.ok(init.signal instanceof AbortSignal);
+    const body = JSON.parse(init.body);
+    assert.equal(body.generationConfig.responseMimeType, "application/json");
+    assert.equal(body.generationConfig.responseSchema.type, "OBJECT");
+    assert.ok(body.contents[0].parts[0].text.includes("    1|+x"));
+    assert.match(body.systemInstruction.parts[0].text, /untrusted/i);
+  });
+
+  it("uses REVIEW_MODEL, and refuses a value that could change the request path", async () => {
+    process.env.REVIEW_MODEL = "gemini-3.5-flash-lite";
+    respond(reply(JSON.stringify(validPayload())));
+    assert.equal((await runAiCodeReview(input)).model, "gemini-3.5-flash-lite");
+    assert.ok(calls[0].url.includes("/models/gemini-3.5-flash-lite:generateContent"));
+    process.env.REVIEW_MODEL = "../x?key=1";
+    respond({});
+    const bad = await runAiCodeReview(input);
+    assert.equal(bad.ok, false);
+    assert.equal(calls.length, 0);
+  });
+
+  it("maps upstream failures without echoing the upstream body", async () => {
+    const cases = [
+      [{ error: { message: `leak ${KEY}` } }, 429, 429, "quota"],
+      [{ error: { message: `leak ${KEY}` } }, 404, 502, "upstream"],
+      [{ error: { message: `leak ${KEY}` } }, 500, 502, "upstream"],
+      [reply("{", "MAX_TOKENS"), 200, 502, "invalid_response"],
+      [reply("not json"), 200, 502, "invalid_response"],
+      [{ promptFeedback: { blockReason: "SAFETY" } }, 200, 502, "invalid_response"],
+    ];
+    for (const [body, upstream, status, code] of cases) {
+      respond(body, upstream);
+      const result = await runAiCodeReview(input);
+      assert.deepEqual([result.ok, result.status, result.code], [false, status, code], JSON.stringify(body));
+      assert.ok(!result.error.includes(KEY), result.error);
+    }
+  });
+
+  it("reports a timeout as 504", async () => {
+    globalThis.fetch = async () => {
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    const result = await runAiCodeReview(input);
+    assert.deepEqual([result.status, result.code], [504, "timeout"]);
+  });
+});

@@ -23,6 +23,7 @@ import {
   Network,
   Plus,
   RefreshCw,
+  ScanSearch,
   Settings,
   Trash2,
   User,
@@ -59,6 +60,7 @@ const projectNav: { label: string; slug: string; icon: LucideIcon }[] = [
   { label: "Flowcharts / Diagrams", slug: "diagrams", icon: Network },
   { label: "Analytics", slug: "dashboards", icon: BarChart3 },
   { label: "Source Code", slug: "source", icon: Code2 },
+  { label: "Code Review", slug: "reviews", icon: ScanSearch },
   { label: "Project Settings", slug: "settings", icon: Settings },
 ];
 

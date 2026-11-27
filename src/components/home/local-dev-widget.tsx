@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Check, ChevronDown, ChevronRight, Copy, GitBranch } from "lucide-react";
 import DeploymentGateModal from "@/components/projects/deployment-gate-modal";
 import { PushNowButton } from "@/components/projects/git-action-controls";
+import { reviewHref } from "@/lib/code-review";
 import { GIT_REFRESH_EVENT } from "@/lib/use-git-action";
 
 type LatestCommit = { shortSha: string; message: string; timeAgo: string };
@@ -43,6 +45,20 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 const pushCommand = (repo: FoundRepo) => `git -C "${repo.repoPath}" push origin ${repo.branch}`;
 
 const isDirty = (repo: RepoStatus | undefined) => !!repo && !repo.notFound && (repo.needsPush || repo.uncommittedCount > 0);
+
+// Opens the review page set to this repo's uncommitted changes. Renders nothing for a clean or missing repo.
+function ReviewDiffLink({ repo, projectId, className = "" }: { repo: RepoStatus | undefined; projectId: string; className?: string }) {
+  if (!repo || repo.notFound || repo.uncommittedCount === 0) return null;
+  return (
+    <Link
+      href={reviewHref(projectId, { source: "local" })}
+      title={`AI review of the uncommitted changes in ${projectId}`}
+      className={`shrink-0 whitespace-nowrap rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-red-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 ${className}`}
+    >
+      Review Diff →
+    </Link>
+  );
+}
 
 function CopyPushButton({ command, urgent = true }: { command: string; urgent?: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -241,6 +257,7 @@ function FleetGrid({ fleet, onPick }: { fleet: Record<string, RepoStatus>; onPic
                 <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
                   {repo.needsPush && <PushNowButton projectId={id} label="🚀 Push now" />}
                   <CopyPushButton command={pushCommand(repo)} urgent={repo.needsPush} />
+                  <ReviewDiffLink repo={repo} projectId={id} />
                 </div>
               </>
             )}
@@ -383,6 +400,7 @@ export default function LocalDevWidget({
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <RepoHeader repo={repo} name={active} />
+              <ReviewDiffLink repo={repo} projectId={active} className="ml-auto" />
             </div>
             <Details repo={repo} projectId={active} onPreflight={() => setGateOpen(true)} />
           </div>
@@ -397,19 +415,23 @@ export default function LocalDevWidget({
   return (
     <section aria-label="Local dev engine" className="rounded-lg border border-neutral-200 bg-white p-3 shadow-sm">
       <DeploymentGateModal projectId={projectId ?? "collab-workspace"} open={gateOpen} onClose={() => setGateOpen(false)} />
-      {collapsible ? (
-        <button
-          type="button"
-          onClick={() => setExpanded((e) => !e)}
-          aria-expanded={expanded}
-          className="flex w-full flex-wrap items-center gap-2 text-left"
-        >
-          {header}
-          <Chevron className="ml-auto h-4 w-4 shrink-0 text-neutral-400" aria-hidden />
-        </button>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">{header}</div>
-      )}
+      {/* The review link sits beside the toggle, not inside it, so it shows even while the panel is folded. */}
+      <div className="flex flex-wrap items-center gap-2">
+        {collapsible ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((e) => !e)}
+            aria-expanded={expanded}
+            className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
+          >
+            {header}
+            <Chevron className="ml-auto h-4 w-4 shrink-0 text-neutral-400" aria-hidden />
+          </button>
+        ) : (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{header}</div>
+        )}
+        <ReviewDiffLink repo={data} projectId={projectId ?? "collab-workspace"} />
+      </div>
       {expanded && <div className="mt-2.5">{data.notFound ? <NotFoundNote /> : <Details repo={data} projectId={projectId ?? "collab-workspace"} onPreflight={() => setGateOpen(true)} />}</div>}
     </section>
   );
