@@ -1,19 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, Check, Copy, Loader2, Plus, RotateCcw, SquareKanban, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Copy, Loader2, MessageSquare, Plus, RotateCcw, Send, SquareKanban, X } from "lucide-react";
 import {
   CATEGORIES,
   formatFixPrompt,
   formatReviewMarkdown,
   groupWalkthrough,
+  MAX_CHAT_QUESTION_CHARS,
   SEVERITIES,
   toMermaid,
   type CodeReviewReport,
   type FindingStatus,
   type MergeRisk,
   type ReviewCategory,
+  type ReviewChatMessage,
   type ReviewFinding,
   type ReviewSeverity,
 } from "@/lib/code-review";
@@ -218,7 +220,131 @@ function Findings({ findings, actions }: { findings: ReviewFinding[]; actions: F
   );
 }
 
-export default function ReviewReport({ report, actions }: { report: CodeReviewReport; actions: FindingActions }) {
+const QUICK_PROMPTS = ["Explain the highest-risk finding", "Draft a regression test", "Suggest a smaller PR split"];
+
+// Follow-up questions about this review. Only answered pairs are saved; a failed question goes back into the box.
+function ReviewChat({ messages, onAsk }: { messages: ReviewChatMessage[]; onAsk: (question: string) => Promise<void> }) {
+  const [open, setOpen] = useState(messages.length > 0);
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const ask = async (raw: string) => {
+    const question = raw.trim();
+    if (!question || pending) return;
+    setPending(question);
+    setError(null);
+    setDraft("");
+    try {
+      await onAsk(question);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The question could not be answered.");
+      setDraft(question);
+    } finally {
+      setPending(null);
+    }
+  };
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void ask(draft);
+  };
+  // Enter sends; Shift+Enter starts a new line.
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void ask(draft);
+    }
+  };
+
+  const bubble = "min-w-0 whitespace-pre-wrap rounded-lg px-3 py-2 text-sm [overflow-wrap:anywhere]";
+  return (
+    <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className={`${card} group`}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-neutral-700">
+        <ChevronDown className="h-4 w-4 -rotate-90 transition-transform group-open:rotate-0" aria-hidden />
+        <MessageSquare className="h-4 w-4 text-red-600" aria-hidden />
+        Ask about this review
+        {messages.length > 0 && <span className="text-xs font-normal text-neutral-500">{messages.length} messages</span>}
+      </summary>
+      <div className="mt-3 space-y-3">
+        {(messages.length > 0 || pending) && (
+          <ol aria-label="Conversation" className="space-y-2">
+            {messages.map((m) =>
+              m.role === "user" ? (
+                <li key={m.id} className="flex justify-end">
+                  <p className={`${bubble} max-w-[85%] bg-neutral-100 text-neutral-800`}>{m.text}</p>
+                </li>
+              ) : (
+                <li key={m.id} className="space-y-1.5">
+                  <p className={`${bubble} border border-neutral-200 bg-white text-neutral-700`}>{m.text}</p>
+                  <CopyButton text={m.text} label="Copy" />
+                </li>
+              )
+            )}
+            {pending && (
+              <li className="space-y-2" aria-live="polite">
+                <div className="flex justify-end">
+                  <p className={`${bubble} max-w-[85%] bg-neutral-100 text-neutral-800`}>{pending}</p>
+                </div>
+                <p className="flex items-center gap-2 text-sm text-neutral-600">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Thinking… (up to 30 seconds)
+                </p>
+              </li>
+            )}
+          </ol>
+        )}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Suggested questions">
+          {QUICK_PROMPTS.map((prompt) => (
+            <button key={prompt} type="button" disabled={pending !== null} onClick={() => void ask(prompt)} className={actionButton}>
+              {prompt}
+            </button>
+          ))}
+        </div>
+        <form onSubmit={submit} className="flex items-end gap-2">
+          <label htmlFor="cr-chat" className="sr-only">
+            Your question about this review
+          </label>
+          <textarea
+            id="cr-chat"
+            rows={2}
+            value={draft}
+            maxLength={MAX_CHAT_QUESTION_CHARS}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={onKeyDown}
+            disabled={pending !== null}
+            placeholder="Ask a follow-up question…"
+            className="min-w-0 flex-1 resize-y rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={pending !== null || !draft.trim()}
+            className="flex shrink-0 items-center gap-1.5 rounded-md bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"
+          >
+            <Send className="h-4 w-4" aria-hidden /> Send
+          </button>
+        </form>
+        {error && (
+          <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-sm text-red-700">
+            {error}
+          </p>
+        )}
+        <p className="text-xs text-neutral-500">
+          Sends the saved summary, findings and this conversation (not the full diff) to Google&apos;s Gemini API. Replies are saved in this browser,
+          last 20 messages.
+        </p>
+      </div>
+    </details>
+  );
+}
+
+export default function ReviewReport({
+  report,
+  actions,
+  onAsk,
+}: {
+  report: CodeReviewReport;
+  actions: FindingActions;
+  onAsk: (question: string) => Promise<void>;
+}) {
   const mermaid = toMermaid(report.sequence);
   return (
     <div className="space-y-4">
@@ -300,6 +426,8 @@ export default function ReviewReport({ report, actions }: { report: CodeReviewRe
       )}
 
       <Findings findings={report.findings} actions={actions} />
+
+      <ReviewChat messages={report.chat ?? []} onAsk={onAsk} />
     </div>
   );
 }

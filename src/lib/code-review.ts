@@ -45,6 +45,14 @@ export type CodeReviewReport = ReviewContent & {
   model: string;
   includedFiles: string[];
   truncatedFiles: string[]; // cut short or left out by the size limit
+  chat?: ReviewChatMessage[]; // follow-up questions and answers, oldest first
+};
+
+export type ReviewChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  createdAt: string;
 };
 
 // ---------------------------------------------------------------- diff preparation
@@ -379,6 +387,81 @@ export function parseReviewTarget(params: { get: (name: string) => string | null
   return { source, refType, ref: valid ? ref : "" };
 }
 
+// ---------------------------------------------------------------- follow-up chat
+
+export const MAX_CHAT_MESSAGES = 20;
+export const MAX_CHAT_QUESTION_CHARS = 1500;
+// The context and the question together, in UTF-8 bytes: small enough to stay fast and cheap.
+export const MAX_CHAT_CONTEXT_BYTES = 20_000;
+
+const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+const clipText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+// The lines that fit in `budget` bytes (one newline each), in order, and how many did not.
+function pack(lines: string[], budget: number): { kept: string[]; dropped: number; used: number } {
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    const cost = byteLength(line) + 1;
+    if (used + cost > budget) continue;
+    kept.push(line);
+    used += cost;
+  }
+  return { kept, dropped: lines.length - kept.length, used };
+}
+
+const HEADINGS_RESERVE = 600; // section headings and "omitted" notes
+
+// What the model gets to answer a follow-up question: the saved review, not the diff. Findings come first by severity,
+// then the newest turns of the conversation, then the changed files; whatever does not fit is left out and counted.
+// The question is sent separately but shares the budget, so context + question never exceed MAX_CHAT_CONTEXT_BYTES.
+export function buildChatContext(report: CodeReviewReport, history: ReviewChatMessage[], question: string): string {
+  const header = [
+    `Saved AI code review of ${clipText(flat(report.target), 200)} (${report.createdAt}, ${clipText(flat(report.model), 80)}).`,
+    `Effort ${report.effort}/5, merge risk ${report.mergeRisk}.`,
+    "Summary:",
+    clipText(report.summary.trim(), 2000),
+  ];
+  let room = MAX_CHAT_CONTEXT_BYTES - byteLength(question.slice(0, MAX_CHAT_QUESTION_CHARS)) - HEADINGS_RESERVE - byteLength(header.join("\n"));
+
+  const ordered = SEVERITIES.flatMap((level) => report.findings.filter((f) => f.severity === level));
+  const findings = pack(
+    ordered.map((f) => {
+      const status = f.status === "open" ? "" : `, ${f.status}`;
+      const fix = f.suggestedFix ? ` Suggested fix: ${clipText(f.suggestedFix.trim(), 500)}` : "";
+      return `- [${f.severity}, ${f.category}${status}] ${location(f)}: ${clipText(flat(f.title), 200)}. ${clipText(flat(f.detail), 600)}${fix}`;
+    }),
+    Math.floor(room * 0.55)
+  );
+  room -= findings.used;
+
+  const newestFirst = [...history].reverse().map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${clipText(m.text.trim(), 1200)}`);
+  const chat = pack(newestFirst, Math.floor(room * 0.6));
+  room -= chat.used;
+
+  const fileLines =
+    report.walkthrough.length > 0
+      ? report.walkthrough.map((w) => `- ${clipText(w.file, 200)} (${clipText(flat(w.group), 40)}): ${clipText(flat(w.summary), 200)}`)
+      : report.includedFiles.map((file) => `- ${clipText(file, 200)}`);
+  const cut = report.truncatedFiles.length > 0 ? [`Not fully reviewed (size limit): ${clipText(report.truncatedFiles.join(", "), 600)}`] : [];
+  const files = pack([...fileLines, ...cut], room);
+
+  const omitted = (count: number, what: string) => (count > 0 ? [`(${count} ${what} omitted for size)`] : []);
+  const out = [
+    ...header,
+    "",
+    "Changed files:",
+    ...(files.kept.length > 0 ? files.kept : ["(none listed)"]),
+    ...omitted(files.dropped, "file entries"),
+    "",
+    `Findings (${report.findings.length}):`,
+    ...(report.findings.length === 0 ? ["No findings."] : findings.kept),
+    ...omitted(findings.dropped, "findings"),
+  ];
+  if (history.length > 0) out.push("", "Earlier in this conversation (oldest first):", ...omitted(chat.dropped, "earlier messages"), ...chat.kept.reverse());
+  return out.join("\n");
+}
+
 // ---------------------------------------------------------------- saved history (this browser only)
 
 export const MAX_SAVED_REVIEWS = 20;
@@ -401,10 +484,20 @@ function isReport(value: unknown): value is CodeReviewReport {
   );
 }
 
+const isChatMessage = (value: unknown): value is ReviewChatMessage =>
+  strings(value, "id", "text", "createdAt") && isRecord(value) && (value.role === "user" || value.role === "assistant");
+
+// A damaged chat never costs the review itself: only the bad messages are dropped.
+function withValidChat(report: CodeReviewReport): CodeReviewReport {
+  const chat: unknown = report.chat;
+  if (chat === undefined) return report;
+  return { ...report, chat: Array.isArray(chat) ? chat.filter(isChatMessage).slice(-MAX_CHAT_MESSAGES) : [] };
+}
+
 export function loadReviews(projectId: string): CodeReviewReport[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(storageKey(projectId)) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter(isReport) : [];
+    return Array.isArray(parsed) ? parsed.filter(isReport).map(withValidChat) : [];
   } catch {
     return [];
   }
@@ -449,3 +542,10 @@ export function clearReviews(projectId: string): CodeReviewReport[] {
   }
   return [];
 }
+
+// Also used on the page's in-memory list. Keeps the newest MAX_CHAT_MESSAGES.
+export const patchChat = (reviews: CodeReviewReport[], reviewId: string, added: ReviewChatMessage | ReviewChatMessage[]): CodeReviewReport[] =>
+  reviews.map((r) => (r.id === reviewId ? { ...r, chat: [...(r.chat ?? []), ...[added].flat()].slice(-MAX_CHAT_MESSAGES) } : r));
+
+export const appendReviewChat = (projectId: string, reviewId: string, added: ReviewChatMessage | ReviewChatMessage[]): CodeReviewReport[] =>
+  store(projectId, patchChat(loadReviews(projectId), reviewId, added));

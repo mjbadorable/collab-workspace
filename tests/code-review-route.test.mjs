@@ -312,3 +312,98 @@ describe("POST /api/code-review guards", () => {
     assert.ok(statuses.filter((s) => s !== 429).length <= 5, statuses.join(","));
   });
 });
+
+// ---------------------------------------------------------------- Phase 3: POST /api/code-review/chat
+
+const chatRoute = await import("../src/app/api/code-review/chat/route.ts");
+
+async function ask(body, { host = "localhost:3000", auth, contentType = "application/json" } = {}) {
+  const headers = { host, ...(contentType ? { "content-type": contentType } : {}), ...(auth ? { authorization: auth } : {}) };
+  const res = await chatRoute.POST(new Request("http://localhost/api/code-review/chat", { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) }));
+  assert.equal(res.headers.get("cache-control"), "private, no-store", `cache-control on ${res.status}`);
+  const text = await res.text();
+  assert.ok(!text.includes(AI_KEY), "the key appeared in a response");
+  return { status: res.status, body: JSON.parse(text) };
+}
+
+const question = (over = {}) => ({ context: "Saved review: Adds a guard.", question: "Explain the highest-risk finding", isPublic: true, ...over });
+
+describe("POST /api/code-review/chat guards", () => {
+  it("allows up to 60 seconds", () => assert.equal(chatRoute.maxDuration, 60));
+
+  it("rejects invalid input with 400 before any network call", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    const bad = [
+      "{not json",
+      "[]",
+      {},
+      question({ question: "" }),
+      question({ question: "   " }),
+      question({ question: "x".repeat(1501) }),
+      question({ question: 5 }),
+      question({ context: "" }),
+      question({ context: ["a"] }),
+      question({ context: "é".repeat(10_000) }),
+      question({ isPublic: "yes" }),
+      JSON.stringify(question({ context: "x".repeat(40_000) })),
+    ];
+    for (const body of bad) {
+      const res = await ask(body);
+      assert.equal(res.status, 400, (typeof body === "string" ? body : JSON.stringify(body)).slice(0, 80));
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("requires JSON", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    assert.equal((await ask(question(), { contentType: "text/plain" })).status, 415);
+    assert.equal(calls.length, 0);
+  });
+
+  it("off localhost, answers 401 without a valid Supabase JWT, and does not trust localhost on Vercel", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    for (const auth of [undefined, "Basic abc", "Bearer bad.jwt"]) assert.equal((await ask(question(), { host: "www.collabworkspace.dev", auth })).status, 401);
+    process.env.VERCEL = "1";
+    assert.equal((await ask(question())).status, 401);
+    assert.equal(gemini().length, 0);
+  });
+
+  it("blocks a project not marked public unless the server opts in", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    for (const isPublic of [false, undefined]) {
+      const res = await ask(question({ isPublic }));
+      assert.deepEqual([res.status, res.body.code], [403, "private_blocked"]);
+    }
+    assert.equal(gemini().length, 0);
+    for (const name of ["REVIEW_PROVIDER_ZERO_RETENTION", "REVIEW_ALLOW_PRIVATE_FREE_TIER"]) {
+      process.env[name] = "true";
+      assert.equal((await ask(question({ isPublic: false }))).status, 200, name);
+      delete process.env[name];
+    }
+  });
+
+  it("answers 503 when GEMINI_API_KEY is missing", async () => {
+    const res = await ask(question());
+    assert.deepEqual([res.status, res.body.code], [503, "missing_key"]);
+    assert.equal(calls.length, 0);
+  });
+
+  it("returns the reply for a valid question, from localhost or a signed-in caller", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    for (const opts of [{}, { host: "www.collabworkspace.dev", auth: `Bearer ${GOOD_JWT}` }]) {
+      const res = await ask(question(), opts);
+      assert.equal(res.status, 200, res.body.error);
+      assert.equal(typeof res.body.reply, "string");
+    }
+    const sent = JSON.parse(gemini()[0].body).contents[0].parts[0].text;
+    assert.ok(sent.includes("Adds a guard.") && sent.includes("Explain the highest-risk finding"));
+  });
+
+  it("caps bursts from signed-in remote callers, separately from reviews", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    const statuses = [];
+    for (let i = 0; i < 14; i++) statuses.push((await ask(question(), { host: "www.collabworkspace.dev", auth: `Bearer ${GOOD_JWT}` })).status);
+    assert.equal(statuses.at(-1), 429);
+    assert.ok(statuses.filter((s) => s === 200).length <= 10, statuses.join(","));
+  });
+});

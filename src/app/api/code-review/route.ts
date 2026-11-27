@@ -1,23 +1,19 @@
 import { aiReviewKeyError, runAiCodeReview } from "@/lib/ai-review-provider";
 import { filterAndCapDiff, isReviewablePath, REF_PATTERNS, type CodeReviewReport } from "@/lib/code-review";
-import { isLocalhost } from "@/lib/fleet-paths";
 import { git, readUntracked, resolveRepoCwd, syntheticAddition } from "@/lib/local-git-helpers";
-import { supabase } from "@/lib/supabase";
+import { burstLimiter, checkCaller, fail, NO_STORE, privateAllowed, privateBlocked, readJsonBody } from "@/lib/review-guards";
 
 // Worst case: sign-in check (5s) + GitHub (8s) + AI (45s).
 export const maxDuration = 60;
 
-const AUTH_TIMEOUT_MS = 5000;
 const GITHUB_TIMEOUT_MS = 8000;
 const MAX_BODY_CHARS = 10_000;
 const MAX_RAW_DIFF_CHARS = 4_000_000;
 const MAX_TRACKED_FILES = 500;
 const MAX_UNTRACKED_FILES = 100;
 const FILES_PER_GIT_CALL = 50;
-// Off localhost only. In memory, so it is per server instance and resets on a cold start: it slows bursts, but it is
-// not a persistent rate limit.
-const BURST_LIMIT = 5;
-const BURST_WINDOW_MS = 60_000;
+// Off localhost only (see burstLimiter).
+const overBurstLimit = burstLimiter(5);
 
 // SSRF guard: GitHub requests only ever go to this host, with a validated owner, repo and ref in the path.
 const API_HOST = "https://api.github.com";
@@ -25,50 +21,10 @@ const NAME_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,255}$/;
 const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
-const PRIVATE_ADVICE =
-  "On the free Gemini tier, Google may use submitted prompts to improve its products and human reviewers may read them. " +
-  "To allow private code, set REVIEW_PROVIDER_ZERO_RETENTION=true (paid, zero-retention key) or REVIEW_ALLOW_PRIVATE_FREE_TIER=true on the server.";
-
 type Repo = { owner: string; repo: string };
 type ReviewRequest =
   | { source: "local"; projectId: string; isPublic?: boolean }
   | ({ source: "github"; refType: "pr" | "commit"; ref: string; token: string; isPublic?: boolean } & Repo);
-
-const HEADERS = { "Cache-Control": "private, no-store" };
-const fail = (status: number, code: string, error: string, extra: Record<string, string> = {}) =>
-  Response.json({ ok: false, code, error }, { status, headers: { ...HEADERS, ...extra } });
-const privateBlocked = (reason: string) => fail(403, "private_blocked", `${reason} ${PRIVATE_ADVICE}`);
-
-// ---------------------------------------------------------------- caller checks
-
-// Vercel never serves this app as "localhost", so a Host header that says so there is not trusted.
-const isLocalRequest = (request: Request) => !process.env.VERCEL && isLocalhost(request.headers.get("host"));
-
-async function verifiedUserId(request: Request): Promise<string | null> {
-  const jwt = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9._-]{1,8192})$/)?.[1];
-  if (!jwt || !supabase) return null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const expired = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), AUTH_TIMEOUT_MS);
-    });
-    const result = await Promise.race([supabase.auth.getUser(jwt), expired]);
-    return result && !result.error ? (result.data.user?.id ?? null) : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-const recentRemoteCalls: number[] = [];
-
-function overBurstLimit(now = Date.now()): boolean {
-  while (recentRemoteCalls.length > 0 && now - recentRemoteCalls[0] >= BURST_WINDOW_MS) recentRemoteCalls.shift();
-  if (recentRemoteCalls.length >= BURST_LIMIT) return true;
-  recentRemoteCalls.push(now);
-  return false;
-}
 
 // ---------------------------------------------------------------- input
 
@@ -263,29 +219,19 @@ async function readWorkingTreeDiff(cwd: string): Promise<{ raw: string; skipped:
 // ---------------------------------------------------------------- handler
 
 async function review(request: Request): Promise<Response> {
-  const local = isLocalRequest(request);
-  if (!local) {
-    if (!(await verifiedUserId(request))) return fail(401, "unauthorized", "Sign in to run an AI review.");
-    if (overBurstLimit()) return fail(429, "burst_limit", "Too many reviews in a short time. Wait a minute and try again.", { "Retry-After": "60" });
-  }
-
-  // Requiring JSON means another website cannot send this request from a visitor's browser without a CORS preflight.
-  if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
-    return fail(415, "bad_request", "Send the request as application/json.");
-  }
-  let body: unknown;
-  try {
-    const text = await request.text();
-    if (text.length > MAX_BODY_CHARS) return fail(400, "bad_request", "The request is too large.");
-    body = JSON.parse(text);
-  } catch {
-    return fail(400, "bad_request", "Invalid JSON.");
-  }
-  const input = parseBody(body);
+  const caller = await checkCaller(request, overBurstLimit, {
+    signIn: "Sign in to run an AI review.",
+    tooMany: "Too many reviews in a short time. Wait a minute and try again.",
+  });
+  if (caller instanceof Response) return caller;
+  const { local } = caller;
+  const read = await readJsonBody(request, MAX_BODY_CHARS);
+  if (read instanceof Response) return read;
+  const input = parseBody(read.body);
   if (typeof input === "string") return fail(400, "bad_request", input);
   if (input.source === "local" && !local) return fail(403, "local_only", "Reviewing the local working tree is only available on localhost.");
 
-  const allowPrivate = process.env.REVIEW_PROVIDER_ZERO_RETENTION === "true" || process.env.REVIEW_ALLOW_PRIVATE_FREE_TIER === "true";
+  const allowPrivate = privateAllowed();
   if (!allowPrivate && (input.isPublic === false || (input.source === "local" && input.isPublic !== true))) {
     return privateBlocked("This project is not marked public, so its code is not sent to the AI provider.");
   }
@@ -330,7 +276,7 @@ async function review(request: Request): Promise<Response> {
     includedFiles: filtered.includedFiles,
     truncatedFiles,
   };
-  return Response.json({ ok: true, report }, { headers: HEADERS });
+  return Response.json({ ok: true, report }, { headers: NO_STORE });
 }
 
 export async function POST(request: Request) {

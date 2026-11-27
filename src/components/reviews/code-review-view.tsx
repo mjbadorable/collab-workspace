@@ -5,16 +5,20 @@ import { useSearchParams } from "next/navigation";
 import { AlertCircle, Check, ChevronDown, KeyRound, Loader2, Lock, ScanSearch, Trash2 } from "lucide-react";
 import ReviewReport from "@/components/reviews/review-report";
 import {
+  appendReviewChat,
+  buildChatContext,
   clearReviews,
   deleteReview,
   loadReviews,
   parseReviewTarget,
+  patchChat,
   patchFinding,
   saveReview,
   updateFindingStatus,
   type CodeReviewReport,
   type FindingStatus,
   type RefType,
+  type ReviewChatMessage,
   type ReviewFinding,
 } from "@/lib/code-review";
 import { slugify, type ProjectRecord } from "@/lib/projects";
@@ -27,6 +31,15 @@ import { useIsClient } from "@/lib/use-is-client";
 type Source = "local" | "github";
 type Notice = { code: string; text: string };
 type ApiResponse = { ok: true; report: CodeReviewReport } | { ok: false; code: string; error: string };
+type ChatResponse = { ok: true; reply: string } | { ok: false; code: string; error: string };
+
+// JSON, plus the Supabase session when signed in (the server requires it off localhost).
+async function apiHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const session = supabase ? (await supabase.auth.getSession()).data.session : null;
+  if (session) headers.Authorization = `Bearer ${session.access_token}`;
+  return headers;
+}
 
 const NOTICE_TITLES: Record<string, string> = {
   missing_key: "AI review isn't set up on this server",
@@ -235,6 +248,29 @@ function Workspace({ project }: { project: ProjectRecord }) {
     setHistory((list) => patchFinding(list, review.id, finding.id, { workItemKey: key }));
   };
 
+  // Throws a readable message on failure; the chat panel shows it and puts the question back.
+  const askAboutReview = async (review: CodeReviewReport, question: string) => {
+    const context = buildChatContext(review, review.chat ?? [], question);
+    let res: Response;
+    try {
+      res = await fetch("/api/code-review/chat", {
+        method: "POST",
+        headers: await apiHeaders(),
+        body: JSON.stringify({ context, question, isPublic: project.is_public }),
+      });
+    } catch {
+      throw new Error("Could not reach the server. Check your connection and try again.");
+    }
+    const data = (await res.json().catch(() => null)) as ChatResponse | null;
+    if (!data) throw new Error(res.status === 504 ? "The server timed out. Try again." : `The server sent an unexpected response (HTTP ${res.status}).`);
+    if (!data.ok) throw new Error(data.error);
+    const asked: ReviewChatMessage = { id: crypto.randomUUID(), role: "user", text: question, createdAt: new Date().toISOString() };
+    const answered: ReviewChatMessage = { id: crypto.randomUUID(), role: "assistant", text: data.reply, createdAt: new Date().toISOString() };
+    appendReviewChat(project.id, review.id, [asked, answered]);
+    // In memory too, so the answer shows even if the browser cannot store it.
+    setHistory((list) => patchChat(list, review.id, [asked, answered]));
+  };
+
   const switchRefType = (next: RefType) => {
     setRefType(next);
     setRef("");
@@ -246,9 +282,7 @@ function Workspace({ project }: { project: ProjectRecord }) {
     setRunning(true);
     setNotice(null);
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      const session = supabase ? (await supabase.auth.getSession()).data.session : null;
-      if (session) headers.Authorization = `Bearer ${session.access_token}`;
+      const headers = await apiHeaders();
       const body =
         source === "local"
           ? { source, projectId: project.id, isPublic: project.is_public }
@@ -366,6 +400,7 @@ function Workspace({ project }: { project: ProjectRecord }) {
             onSetStatus: (findingId, status) => setFindingStatus(current.id, findingId, status),
             onCreateWorkItem: (finding) => createWorkItem(current, finding),
           }}
+          onAsk={(question) => askAboutReview(current, question)}
         />
       )}
 

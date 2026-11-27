@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
-import { beforeEach, describe, it } from "node:test";
+import { after, before, beforeEach, describe, it } from "node:test";
 import {
+  appendReviewChat,
+  buildChatContext,
   clearReviews,
   deleteReview,
   filterAndCapDiff,
   formatFixPrompt,
   formatReviewMarkdown,
   loadReviews,
+  MAX_CHAT_CONTEXT_BYTES,
+  MAX_CHAT_MESSAGES,
   parseReviewResponse,
+  patchChat,
   saveReview,
   toMermaid,
   updateFindingStatus,
 } from "../src/lib/code-review.ts";
-import { runAiCodeReview } from "../src/lib/ai-review-provider.ts";
+import { runAiCodeReview, runAiReviewChat } from "../src/lib/ai-review-provider.ts";
 
 const bytes = (text) => Buffer.byteLength(text, "utf8");
 
@@ -354,5 +359,156 @@ describe("runAiCodeReview (Gemini, network faked)", () => {
     };
     const result = await runAiCodeReview(input);
     assert.deepEqual([result.status, result.code], [504, "timeout"]);
+  });
+});
+
+// ---------------------------------------------------------------- Phase 3: follow-up chat
+
+const utf8Bytes = (text) => Buffer.byteLength(text, "utf8");
+const msg = (n, role = n % 2 ? "assistant" : "user", text = `message ${n}`) => ({ id: `m${n}`, role, text, createdAt: `2026-11-27T10:00:${String(n % 60).padStart(2, "0")}.000Z` });
+
+describe("buildChatContext", () => {
+  it("includes the summary, changed files, findings and recent turns, but not the question", () => {
+    const r = report("r", { truncatedFiles: ["src/big.ts"] });
+    const context = buildChatContext(r, [msg(0, "user", "What is risky?"), msg(1, "assistant", "The auth check.")], "Why?");
+    for (const needle of ["Adds a guard.", "src/a.ts", "Missing check", "No auth.", "high", "src/big.ts", "What is risky?", "The auth check."]) {
+      assert.ok(context.includes(needle), `missing ${needle}\n${context}`);
+    }
+    assert.ok(!context.includes("Why?"), "the question is sent separately");
+  });
+
+  it("stays within 20 KB together with the question, whatever the input size", () => {
+    const huge = "é".repeat(6000);
+    const big = report("r", {
+      summary: huge,
+      walkthrough: Array.from({ length: 60 }, (_, i) => ({ file: `src/f${i}-${"x".repeat(250)}.ts`, group: "API", summary: huge })),
+      findings: Array.from({ length: 40 }, (_, i) => ({ ...report("r").findings[0], id: `finding-${i}`, severity: i === 39 ? "critical" : "low", title: `Finding ${i}`, detail: huge, suggestedFix: huge })),
+      truncatedFiles: Array.from({ length: 300 }, (_, i) => `src/cut-${i}.ts`),
+    });
+    const history = Array.from({ length: 20 }, (_, i) => msg(i, i % 2 ? "assistant" : "user", `${i === 19 ? "NEWEST " : ""}${huge}`));
+    assert.ok(MAX_CHAT_CONTEXT_BYTES <= 20_000);
+    for (const question of ["", "short", "ñ".repeat(1500)]) {
+      const context = buildChatContext(big, history, question);
+      assert.ok(utf8Bytes(context) + utf8Bytes(question) <= MAX_CHAT_CONTEXT_BYTES, `${utf8Bytes(context)} + ${utf8Bytes(question)}`);
+      assert.ok(context.includes("Finding 39"), "the most severe finding is kept first");
+      assert.ok(context.includes("NEWEST"), "the newest turn is kept before older ones");
+      assert.match(context, /omitted/);
+    }
+  });
+
+  it("works for a review with nothing but a summary", () => {
+    const context = buildChatContext(report("r", { walkthrough: [], findings: [], sequence: [], includedFiles: [] }), [], "q");
+    assert.ok(context.includes("Adds a guard.") && context.includes("No findings"), context);
+  });
+});
+
+describe("review chat history (localStorage)", () => {
+  const store = new Map();
+  let previous;
+  // Installed when this block runs (not while the file loads), so the earlier history tests keep their own fake.
+  before(() => {
+    previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    });
+  });
+  after(() => previous && Object.defineProperty(globalThis, "localStorage", previous));
+  beforeEach(() => store.clear());
+
+  it("appends to one review and keeps only the newest 20 messages", () => {
+    saveReview("p1", report("a"));
+    saveReview("p1", report("b"));
+    for (let i = 0; i < 25; i++) appendReviewChat("p1", "a", msg(i));
+    const [b, a] = loadReviews("p1");
+    assert.equal(MAX_CHAT_MESSAGES, 20);
+    assert.equal(a.chat.length, 20);
+    assert.deepEqual([a.chat[0].id, a.chat.at(-1).id], ["m5", "m24"]);
+    assert.equal(b.chat, undefined, "other reviews are untouched");
+    const after = appendReviewChat("p1", "a", [msg(30), msg(31)]).find((r) => r.id === "a");
+    assert.deepEqual(after.chat.slice(-2).map((m) => m.id), ["m30", "m31"]);
+    assert.equal(after.chat.length, 20);
+  });
+
+  it("patchChat leaves its input alone", () => {
+    const list = [report("a")];
+    const next = patchChat(list, "a", [msg(1)]);
+    assert.equal(list[0].chat, undefined);
+    assert.equal(next[0].chat.length, 1);
+  });
+
+  it("keeps a review whose saved chat is damaged, dropping only the bad messages", () => {
+    store.set("collab-workspace:code-reviews:p1", JSON.stringify([{ ...report("a"), chat: [null, { id: 1 }, { ...msg(1), role: "system" }, msg(2)] }, { ...report("b"), chat: "oops" }]));
+    const saved = loadReviews("p1");
+    assert.deepEqual(saved.map((r) => r.id), ["a", "b"]);
+    assert.deepEqual(saved[0].chat.map((m) => m.id), ["m2"]);
+    assert.deepEqual(saved[1].chat, []);
+  });
+});
+
+describe("runAiReviewChat (Gemini, network faked)", () => {
+  let calls;
+  const respond = (body, status = 200) => {
+    calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return Response.json(body, { status });
+    };
+  };
+  const reply = (text, finishReason = "STOP") => ({ candidates: [{ finishReason, content: { parts: [{ text: "thinking", thought: true }, { text }] } }] });
+  beforeEach(() => {
+    process.env.GEMINI_API_KEY = "test-key-not-real";
+    delete process.env.REVIEW_MODEL;
+  });
+
+  it("answers 503 without a key, and calls nothing", async () => {
+    delete process.env.GEMINI_API_KEY;
+    respond({});
+    const result = await runAiReviewChat({ context: "c", question: "q" });
+    assert.deepEqual([result.ok, result.status, result.code], [false, 503, "missing_key"]);
+    assert.equal(calls.length, 0);
+  });
+
+  it("sends context and question as plain text, key in a header, with a timeout", async () => {
+    respond(reply("Here is why."));
+    const result = await runAiReviewChat({ context: "CONTEXT TEXT", question: "QUESTION TEXT" });
+    assert.deepEqual([result.ok, result.reply, result.model], [true, "Here is why.", "gemini-2.5-flash"]);
+    const { url, init } = calls[0];
+    assert.ok(url.endsWith("/models/gemini-2.5-flash:generateContent") && !url.includes("key="));
+    assert.equal(init.headers["x-goog-api-key"], "test-key-not-real");
+    assert.ok(init.signal instanceof AbortSignal);
+    const body = JSON.parse(init.body);
+    assert.equal(body.generationConfig?.responseSchema, undefined);
+    const prompt = body.contents[0].parts[0].text;
+    assert.ok(prompt.includes("CONTEXT TEXT") && prompt.includes("QUESTION TEXT"));
+    assert.match(body.systemInstruction.parts[0].text, /untrusted/i);
+  });
+
+  it("keeps a reply that ran out of room, marked as cut off, and caps its length", async () => {
+    respond(reply("partial answer", "MAX_TOKENS"));
+    const cut = await runAiReviewChat({ context: "c", question: "q" });
+    assert.ok(cut.ok && cut.reply.startsWith("partial answer") && /cut off/i.test(cut.reply), JSON.stringify(cut));
+    respond(reply("x".repeat(20_000)));
+    assert.ok((await runAiReviewChat({ context: "c", question: "q" })).reply.length <= 4100);
+  });
+
+  it("maps failures like the review call", async () => {
+    for (const [body, upstream, status, code] of [
+      [{}, 429, 429, "quota"],
+      [{}, 500, 502, "upstream"],
+      [reply(""), 200, 502, "invalid_response"],
+      [reply("blocked", "SAFETY"), 200, 502, "invalid_response"],
+      [{ promptFeedback: { blockReason: "SAFETY" } }, 200, 502, "invalid_response"],
+    ]) {
+      respond(body, upstream);
+      const result = await runAiReviewChat({ context: "c", question: "q" });
+      assert.deepEqual([result.ok, result.status, result.code], [false, status, code], JSON.stringify(body));
+    }
+    globalThis.fetch = async () => {
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    const timeout = await runAiReviewChat({ context: "c", question: "q" });
+    assert.deepEqual([timeout.status, timeout.code], [504, "timeout"]);
+    assert.match(timeout.error, /30 seconds/);
   });
 });
