@@ -46,6 +46,7 @@ export type CodeReviewReport = ReviewContent & {
   includedFiles: string[];
   truncatedFiles: string[]; // cut short or left out by the size limit
   chat?: ReviewChatMessage[]; // follow-up questions and answers, oldest first
+  updatedAt?: string; // last change to a finding or the chat; cloud sync keeps the newer copy
 };
 
 export type ReviewChatMessage = {
@@ -489,15 +490,22 @@ const isChatMessage = (value: unknown): value is ReviewChatMessage =>
 
 // A damaged chat never costs the review itself: only the bad messages are dropped.
 function withValidChat(report: CodeReviewReport): CodeReviewReport {
-  const chat: unknown = report.chat;
-  if (chat === undefined) return report;
-  return { ...report, chat: Array.isArray(chat) ? chat.filter(isChatMessage).slice(-MAX_CHAT_MESSAGES) : [] };
+  const { chat, updatedAt, ...rest } = report as Omit<CodeReviewReport, "chat" | "updatedAt"> & { chat?: unknown; updatedAt?: unknown };
+  return {
+    ...rest,
+    ...(typeof updatedAt === "string" ? { updatedAt } : {}),
+    ...(chat === undefined ? {} : { chat: Array.isArray(chat) ? chat.filter(isChatMessage).slice(-MAX_CHAT_MESSAGES) : [] }),
+  };
 }
+
+// Stored or synced values that are real reviews, cleaned up. Cloud rows are written by other members' browsers, so
+// they go through the same check as this browser's storage.
+export const normalizeReports = (values: unknown[]): CodeReviewReport[] => values.filter(isReport).map(withValidChat);
 
 export function loadReviews(projectId: string): CodeReviewReport[] {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(storageKey(projectId)) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter(isReport).map(withValidChat) : [];
+    return Array.isArray(parsed) ? normalizeReports(parsed) : [];
   } catch {
     return [];
   }
@@ -513,6 +521,10 @@ function store(projectId: string, reviews: CodeReviewReport[]): CodeReviewReport
   return reviews;
 }
 
+// The whole list at once (after merging in the cloud copy), newest first.
+export const replaceReviews = (projectId: string, reviews: CodeReviewReport[]): CodeReviewReport[] =>
+  store(projectId, reviews.slice(0, MAX_SAVED_REVIEWS));
+
 export const saveReview = (projectId: string, report: CodeReviewReport): CodeReviewReport[] =>
   store(projectId, [report, ...loadReviews(projectId).filter((r) => r.id !== report.id)].slice(0, MAX_SAVED_REVIEWS));
 
@@ -520,7 +532,11 @@ export type FindingPatch = Partial<Pick<ReviewFinding, "status" | "workItemKey">
 
 // Also used on the page's in-memory list, so a change still shows when the browser cannot store it.
 export const patchFinding = (reviews: CodeReviewReport[], reviewId: string, findingId: string, patch: FindingPatch): CodeReviewReport[] =>
-  reviews.map((r) => (r.id === reviewId ? { ...r, findings: r.findings.map((f) => (f.id === findingId ? { ...f, ...patch } : f)) } : r));
+  reviews.map((r) =>
+    r.id === reviewId
+      ? { ...r, updatedAt: new Date().toISOString(), findings: r.findings.map((f) => (f.id === findingId ? { ...f, ...patch } : f)) }
+      : r
+  );
 
 export const updateFinding = (projectId: string, reviewId: string, findingId: string, patch: FindingPatch): CodeReviewReport[] =>
   store(projectId, patchFinding(loadReviews(projectId), reviewId, findingId, patch));
@@ -545,7 +561,9 @@ export function clearReviews(projectId: string): CodeReviewReport[] {
 
 // Also used on the page's in-memory list. Keeps the newest MAX_CHAT_MESSAGES.
 export const patchChat = (reviews: CodeReviewReport[], reviewId: string, added: ReviewChatMessage | ReviewChatMessage[]): CodeReviewReport[] =>
-  reviews.map((r) => (r.id === reviewId ? { ...r, chat: [...(r.chat ?? []), ...[added].flat()].slice(-MAX_CHAT_MESSAGES) } : r));
+  reviews.map((r) =>
+    r.id === reviewId ? { ...r, updatedAt: new Date().toISOString(), chat: [...(r.chat ?? []), ...[added].flat()].slice(-MAX_CHAT_MESSAGES) } : r
+  );
 
 export const appendReviewChat = (projectId: string, reviewId: string, added: ReviewChatMessage | ReviewChatMessage[]): CodeReviewReport[] =>
   store(projectId, patchChat(loadReviews(projectId), reviewId, added));

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { AlertCircle, Check, ChevronDown, KeyRound, Loader2, Lock, ScanSearch, Trash2 } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Cloud, CloudOff, HardDrive, KeyRound, Loader2, Lock, ScanSearch, Trash2 } from "lucide-react";
 import ReviewReport from "@/components/reviews/review-report";
 import {
   appendReviewChat,
@@ -25,10 +25,38 @@ import { slugify, type ProjectRecord } from "@/lib/projects";
 import { useProjects } from "@/lib/projects-context";
 import { createWorkItemForFinding } from "@/lib/review-work-item";
 import { useStorageTarget } from "@/lib/storage-target";
+import { useReviewSync, type ReviewSyncStatus } from "@/lib/use-review-sync";
 import { supabase } from "@/lib/supabase";
 import { useIsClient } from "@/lib/use-is-client";
 
 type Source = "local" | "github";
+
+const SYNC_PILLS: Record<ReviewSyncStatus, { label: string; tone: string; title: string }> = {
+  synced: { label: "Synced", tone: "border-emerald-200 bg-emerald-50 text-emerald-700", title: "Reviews sync with your workspace in Supabase." },
+  syncing: { label: "Syncing…", tone: "border-neutral-200 bg-neutral-50 text-neutral-600", title: "Checking the cloud copy." },
+  local: { label: "Local only", tone: "border-neutral-200 bg-neutral-50 text-neutral-600", title: "Saved in this browser. Sign in to sync reviews across devices." },
+  "needs-setup": {
+    label: "Run supabase/code_reviews.sql to enable cloud sync",
+    tone: "border-amber-200 bg-amber-50 text-amber-800",
+    title: "Reviews are saved in this browser until the code_reviews table exists in Supabase.",
+  },
+  error: { label: "Sync failed · saved in this browser", tone: "border-amber-200 bg-amber-50 text-amber-800", title: "" },
+};
+
+function SyncPill({ status, error }: { status: ReviewSyncStatus; error: string | null }) {
+  const pill = SYNC_PILLS[status];
+  const Icon = status === "synced" ? Cloud : status === "syncing" ? Loader2 : status === "local" ? HardDrive : CloudOff;
+  return (
+    <span
+      role="status"
+      title={status === "error" ? (error ?? "Cloud sync failed.") : pill.title}
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${pill.tone}`}
+    >
+      <Icon className={`h-3.5 w-3.5 shrink-0 ${status === "syncing" ? "animate-spin" : ""}`} aria-hidden />
+      <span className="min-w-0">{pill.label}</span>
+    </span>
+  );
+}
 type Notice = { code: string; text: string };
 type ApiResponse = { ok: true; report: CodeReviewReport } | { ok: false; code: string; error: string };
 type ChatResponse = { ok: true; reply: string } | { ok: false; code: string; error: string };
@@ -228,6 +256,8 @@ function Workspace({ project }: { project: ProjectRecord }) {
     }
   }
   const target = useStorageTarget();
+  // Signed in, reviews are merged with the workspace's cloud copy and every change is mirrored there.
+  const cloudSync = useReviewSync(project.id, target, setHistory);
   const current = history.find((r) => r.id === selectedId) ?? history[0];
   const githubUrl = project.github_url.trim();
   const canRun = source === "local" ? local : githubUrl !== "" && ref.trim() !== "";
@@ -235,6 +265,7 @@ function Workspace({ project }: { project: ProjectRecord }) {
   const setFindingStatus = (reviewId: string, findingId: string, status: FindingStatus) => {
     updateFindingStatus(project.id, reviewId, findingId, status);
     setHistory((list) => patchFinding(list, reviewId, findingId, { status }));
+    cloudSync.mirror(reviewId);
   };
 
   const createWorkItem = async (review: CodeReviewReport, finding: ReviewFinding) => {
@@ -246,6 +277,7 @@ function Workspace({ project }: { project: ProjectRecord }) {
       workspaceId: target.mode === "cloud" ? target.workspaceId : null,
     });
     setHistory((list) => patchFinding(list, review.id, finding.id, { workItemKey: key }));
+    cloudSync.mirror(review.id);
   };
 
   // Throws a readable message on failure; the chat panel shows it and puts the question back.
@@ -269,6 +301,7 @@ function Workspace({ project }: { project: ProjectRecord }) {
     appendReviewChat(project.id, review.id, [asked, answered]);
     // In memory too, so the answer shows even if the browser cannot store it.
     setHistory((list) => patchChat(list, review.id, [asked, answered]));
+    cloudSync.mirror(review.id);
   };
 
   const switchRefType = (next: RefType) => {
@@ -297,6 +330,7 @@ function Workspace({ project }: { project: ProjectRecord }) {
       } else {
         // The new report goes first even if the browser refuses to store it.
         setHistory(saveReview(project.id, data.report));
+        cloudSync.mirror(data.report.id);
         setSelectedId(data.report.id);
         setToken("");
       }
@@ -323,6 +357,9 @@ function Workspace({ project }: { project: ProjectRecord }) {
             </button>
           </div>
           {!local && <span className="text-xs text-neutral-500">Local reviews work on localhost only.</span>}
+          <span className="ml-auto min-w-0">
+            <SyncPill status={cloudSync.status} error={cloudSync.error} />
+          </span>
         </div>
 
         {source === "local" ? (
@@ -408,9 +445,18 @@ function Workspace({ project }: { project: ProjectRecord }) {
         reviews={history}
         selectedId={current?.id}
         onSelect={setSelectedId}
-        onDelete={(id) => setHistory(deleteReview(project.id, id))}
+        onDelete={(id) => {
+          setHistory(deleteReview(project.id, id));
+          cloudSync.remove([id]);
+        }}
         onClear={() => {
-          if (window.confirm("Delete all saved reviews for this project in this browser?")) setHistory(clearReviews(project.id));
+          const message = cloudSync.cloud
+            ? "Delete all saved reviews for this project? They are also removed from the cloud for everyone in this workspace."
+            : "Delete all saved reviews for this project in this browser?";
+          if (!window.confirm(message)) return;
+          const ids = history.map((r) => r.id);
+          setHistory(clearReviews(project.id));
+          cloudSync.remove(ids);
         }}
       />
 

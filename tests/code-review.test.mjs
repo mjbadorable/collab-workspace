@@ -512,3 +512,142 @@ describe("runAiReviewChat (Gemini, network faked)", () => {
     assert.match(timeout.error, /30 seconds/);
   });
 });
+
+// ---------------------------------------------------------------- Phase 4: cloud sync
+
+const cloudModule = await import("../src/lib/cloud-code-reviews.ts");
+const { mergeReviews, isMissingTableError, fetchCloudReviews, upsertCloudReview, deleteCloudReview, isCloudReviewsUnavailable, resetCloudReviewAvailability } = cloudModule;
+
+const at = (minute) => `2026-11-27T10:${String(minute).padStart(2, "0")}:00.000Z`;
+const saved = (id, over = {}) => report(id, { createdAt: at(0), ...over });
+const withStatus = (r, status, over = {}) => ({ ...r, findings: r.findings.map((f, i) => (i === 0 ? { ...f, status, ...over } : f)) });
+
+describe("mergeReviews", () => {
+  it("keeps one copy per id, newest review first", () => {
+    const local = [saved("a", { createdAt: at(1) }), saved("b", { createdAt: at(3) })];
+    const cloud = [saved("b", { createdAt: at(3) }), saved("c", { createdAt: at(2) })];
+    assert.deepEqual(mergeReviews(local, cloud).map((r) => r.id), ["b", "c", "a"]);
+  });
+
+  it("takes the more recently changed copy, whichever side it is on", () => {
+    const base = saved("a");
+    const resolvedLater = withStatus({ ...base, updatedAt: at(9) }, "resolved");
+    const dismissedEarlier = withStatus({ ...base, updatedAt: at(5) }, "dismissed");
+    assert.equal(mergeReviews([dismissedEarlier], [resolvedLater])[0].findings[0].status, "resolved");
+    assert.equal(mergeReviews([resolvedLater], [dismissedEarlier])[0].findings[0].status, "resolved");
+    assert.equal(mergeReviews([base], [withStatus({ ...base, updatedAt: at(1) }, "resolved")])[0].findings[0].status, "resolved", "a change beats an unchanged copy");
+  });
+
+  it("on a tie keeps the richer copy, never drops a linked work item, and joins both chat threads", () => {
+    const base = saved("a");
+    const linked = withStatus(base, "open", { workItemKey: "CW-60" });
+    const chatted = { ...base, chat: [{ id: "m1", role: "user", text: "q", createdAt: at(2) }, { id: "m2", role: "assistant", text: "a", createdAt: at(3) }] };
+    const newerWithoutLink = withStatus({ ...base, updatedAt: at(8), chat: [{ id: "m3", role: "user", text: "q2", createdAt: at(8) }] }, "resolved");
+    assert.equal(mergeReviews([base], [chatted])[0].chat.length, 2, "richer wins a tie");
+    const merged = mergeReviews([linked, ], [newerWithoutLink])[0];
+    assert.equal(merged.findings[0].status, "resolved");
+    assert.equal(merged.findings[0].workItemKey, "CW-60", "a link is never lost, so a second card cannot be created");
+    assert.deepEqual(mergeReviews([chatted], [newerWithoutLink])[0].chat.map((m) => m.id), ["m1", "m2", "m3"]);
+  });
+
+  it("keeps at most 20 reviews, the newest", () => {
+    const local = Array.from({ length: 15 }, (_, i) => saved(`l${i}`, { createdAt: at(i * 2) }));
+    const cloud = Array.from({ length: 15 }, (_, i) => saved(`c${i}`, { createdAt: at(i * 2 + 1) }));
+    const merged = mergeReviews(local, cloud);
+    assert.equal(merged.length, 20);
+    assert.equal(merged[0].id, "c14");
+    assert.ok(!merged.some((r) => ["l0", "c0", "l4"].includes(r.id)));
+  });
+
+  it("drops a local review the cloud has seen before but no longer has (deleted on another device)", () => {
+    const local = [saved("gone"), saved("new-here", { createdAt: at(5) })];
+    const merged = mergeReviews(local, [saved("kept", { createdAt: at(1) })], new Set(["gone", "kept"]));
+    assert.deepEqual(merged.map((r) => r.id), ["new-here", "kept"]);
+  });
+
+  it("does not change its inputs", () => {
+    const local = [withStatus(saved("a"), "open", { workItemKey: "CW-1" })];
+    const cloud = [withStatus({ ...saved("a"), updatedAt: at(9) }, "resolved")];
+    const before = JSON.stringify([local, cloud]);
+    mergeReviews(local, cloud);
+    assert.equal(JSON.stringify([local, cloud]), before);
+  });
+});
+
+describe("missing code_reviews table", () => {
+  it("recognizes the missing-table answers, and nothing else", () => {
+    for (const error of [
+      { code: "42P01", message: 'relation "public.code_reviews" does not exist' },
+      { code: "PGRST205", message: "Could not find the table 'public.code_reviews' in the schema cache" },
+      { code: "PGRST204", message: "Could not find the 'report' column of 'code_reviews' in the schema cache" },
+      { message: "relation code_reviews does not exist" },
+    ]) {
+      assert.equal(isMissingTableError(error), true, JSON.stringify(error));
+    }
+    for (const error of [null, undefined, { code: "42501", message: "new row violates row-level security policy" }, { code: "PGRST301", message: "JWT expired" }, { message: "Failed to fetch" }]) {
+      assert.equal(isMissingTableError(error), false, JSON.stringify(error));
+    }
+  });
+
+  // A stand-in for the Supabase query builder: every call is recorded and the chain resolves to `result()`.
+  function fakeDb(result) {
+    const calls = [];
+    const builder = new Proxy(
+      {},
+      {
+        get(_, prop) {
+          if (prop === "then") return (resolve, reject) => Promise.resolve(result()).then(resolve, reject);
+          return (...args) => {
+            calls.push([prop, ...args]);
+            return builder;
+          };
+        },
+      }
+    );
+    return { calls, db: { from: (table) => (calls.push(["from", table]), builder) } };
+  }
+
+  beforeEach(() => resetCloudReviewAvailability());
+
+  it("stops calling the cloud for the session once the table is missing", async () => {
+    const missing = fakeDb(() => ({ data: null, error: { code: "PGRST205", message: "Could not find the table 'public.code_reviews' in the schema cache" } }));
+    await assert.rejects(fetchCloudReviews("uuid-1", missing.db), (err) => err instanceof cloudModule.CloudReviewsMissingError);
+    assert.equal(isCloudReviewsUnavailable(), true);
+    const later = fakeDb(() => ({ data: [], error: null }));
+    await assert.rejects(upsertCloudReview("uuid-1", saved("a"), later.db), cloudModule.CloudReviewsMissingError);
+    await assert.rejects(deleteCloudReview("uuid-1", "a", later.db), cloudModule.CloudReviewsMissingError);
+    await assert.rejects(fetchCloudReviews("uuid-1", later.db), cloudModule.CloudReviewsMissingError);
+    assert.equal(later.calls.length, 0, "no requests after the table was found missing");
+  });
+
+  it("treats other errors as ordinary failures and keeps trying", async () => {
+    const rls = fakeDb(() => ({ data: null, error: { code: "42501", message: "permission denied" } }));
+    await assert.rejects(upsertCloudReview("uuid-1", saved("a"), rls.db), (err) => !(err instanceof cloudModule.CloudReviewsMissingError) && /permission denied/.test(err.message));
+    assert.equal(isCloudReviewsUnavailable(), false);
+  });
+
+  it("fetches the newest 20 for one project and ignores rows that are not valid reviews", async () => {
+    const good = saved("a");
+    const { db, calls } = fakeDb(() => ({
+      data: [
+        { id: "a", report: good, created_at: at(0) },
+        { id: "b", report: { id: "b", summary: "missing fields" }, created_at: at(0) },
+        { id: "c", report: saved("not-c"), created_at: at(0) },
+        { id: "d", report: "text", created_at: at(0) },
+      ],
+      error: null,
+    }));
+    const reviews = await fetchCloudReviews("uuid-1", db);
+    assert.deepEqual(reviews.map((r) => r.id), ["a"]);
+    assert.deepEqual(calls.find((c) => c[0] === "eq"), ["eq", "project_id", "uuid-1"]);
+    assert.deepEqual(calls.find((c) => c[0] === "limit"), ["limit", 20]);
+  });
+
+  it("upserts by project and review id", async () => {
+    const { db, calls } = fakeDb(() => ({ data: null, error: null }));
+    await upsertCloudReview("uuid-1", saved("a"), db);
+    const [, row, options] = calls.find((c) => c[0] === "upsert");
+    assert.deepEqual([row.id, row.project_id, row.report.id, row.created_at], ["a", "uuid-1", "a", at(0)]);
+    assert.equal(options.onConflict, "project_id,id");
+  });
+});

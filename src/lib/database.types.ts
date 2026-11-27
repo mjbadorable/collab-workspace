@@ -57,6 +57,15 @@ export type Diagram = {
   updated_at: string;
 };
 
+// Added by supabase/code_reviews.sql. report is a CodeReviewReport.
+export type CodeReviewRow = {
+  id: string;
+  project_id: string;
+  report: Json;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -65,6 +74,7 @@ export type Database = {
       projects: Table<Project, "workspace_id" | "name" | "identifier">;
       work_items: Table<WorkItem, "project_id" | "title">;
       diagrams: Table<Diagram, "project_id" | "name" | "type">;
+      code_reviews: Table<CodeReviewRow, "id" | "project_id" | "report">;
       device_handoffs: {
         Row: {
           code: string;
