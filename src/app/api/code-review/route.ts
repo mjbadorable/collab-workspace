@@ -153,19 +153,66 @@ async function readGithubDiff(input: Extract<ReviewRequest, { source: "github" }
 
 const ORIGIN_PATTERN = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)\/?$/;
 
-// A project's "public" flag defaults to true, so a local diff also needs proof: the origin repo must be visible to an
-// anonymous GitHub request. (The remote URL may hold credentials, so it is never logged or returned.)
-async function originIsPublic(cwd: string): Promise<boolean> {
+type Visibility =
+  | { kind: "public" }
+  | { kind: "private" } // GitHub answered, and did not say the repo is public
+  | { kind: "unknown" }
+  | { kind: "limited"; resetsAt: Date | null };
+
+// "Retry-After" is seconds from now; "x-ratelimit-reset" is a Unix time in seconds.
+function rateLimitReset(headers: Headers): Date | null {
+  const wait = Number(headers.get("retry-after"));
+  if (wait > 0) return new Date(Date.now() + wait * 1000);
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  return reset > 0 ? new Date(reset * 1000) : null;
+}
+
+async function lookUpVisibility(repo: Repo, token: string): Promise<Visibility> {
+  try {
+    const res = await github(`/repos/${repo.owner}/${repo.repo}`, token, "application/vnd.github+json");
+    if (res.ok) {
+      // Only an explicit "private": false counts: with a token, a private repo is readable too.
+      return ((await res.json()) as { private?: boolean }).private === false ? { kind: "public" } : { kind: "private" };
+    }
+    // GitHub uses 403 both for "not allowed" and for its rate limit, so a 403 needs one of the rate-limit signs.
+    const limited =
+      res.status === 429 ||
+      (res.status === 403 && (res.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(await res.text())));
+    return limited ? { kind: "limited", resetsAt: rateLimitReset(res.headers) } : { kind: "unknown" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+function rateLimited(resetsAt: Date | null, tokenTried: boolean): Response {
+  // Local reviews only, so the server's clock and time zone are the user's.
+  const when = resetsAt ? ` (resets at ${resetsAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ")})` : "";
+  const advice = tokenTried
+    ? "The GITHUB_TOKEN on this server could not check this repository either. Wait for reset or check that token."
+    : "Wait for reset or add a read-only GITHUB_TOKEN to .env.local.";
+  const seconds = resetsAt ? Math.max(1, Math.ceil((resetsAt.getTime() - Date.now()) / 1000)) : 0;
+  return fail(429, "github_limit", `GitHub anonymous rate limit reached${when}. ${advice}`, seconds ? { "Retry-After": String(seconds) } : {});
+}
+
+// A project's "public" flag defaults to true, so a local diff also needs proof that GitHub calls the origin repo
+// public. The check is anonymous; the server token is only used once the anonymous allowance has run out.
+// Returns the response that blocks the review, or null to let it through. (The remote URL may hold credentials, so it
+// is never logged or returned.)
+async function publicOriginBlock(cwd: string): Promise<Response | null> {
+  const unconfirmed = () => privateBlocked("Could not confirm that this folder's GitHub origin is a public repository.");
   const remote = (await git(cwd, ["remote", "get-url", "origin"]))?.trim() ?? "";
   const slug = remote.match(ORIGIN_PATTERN)?.[1];
   const repo = slug ? parseRepo(`https://github.com/${slug}`) : null;
-  if (!repo) return false;
-  try {
-    const res = await github(`/repos/${repo.owner}/${repo.repo}`, "", "application/vnd.github+json");
-    return res.ok && ((await res.json()) as { private?: boolean }).private === false;
-  } catch {
-    return false;
-  }
+  if (!repo) return unconfirmed();
+
+  const anonymous = await lookUpVisibility(repo, "");
+  if (anonymous.kind !== "limited") return anonymous.kind === "public" ? null : unconfirmed();
+
+  const token = localServerToken();
+  if (!token) return rateLimited(anonymous.resetsAt, false);
+  const authenticated = await lookUpVisibility(repo, token);
+  if (authenticated.kind === "public") return null;
+  return authenticated.kind === "private" ? unconfirmed() : rateLimited(anonymous.resetsAt, true);
 }
 
 const fileNames = (out: string) => out.split("\0").filter((name) => name !== "" && isReviewablePath(name));
@@ -251,9 +298,8 @@ async function review(request: Request): Promise<Response> {
   if (input.source === "local") {
     const cwd = await resolveRepoCwd(input.projectId);
     if (!cwd) return fail(404, "not_found", "Git repository not found on this machine.");
-    if (!allowPrivate && !(await originIsPublic(cwd))) {
-      return privateBlocked("Could not confirm that this folder's GitHub origin is a public repository.");
-    }
+    const blocked = allowPrivate ? null : await publicOriginBlock(cwd);
+    if (blocked) return blocked;
     const tree = await readWorkingTreeDiff(cwd);
     if (!tree) return fail(502, "git_error", "Git could not read the uncommitted changes. The diff may be too large.");
     ({ raw, skipped } = tree);

@@ -91,7 +91,8 @@ function FlowchartPipeline({ projectId }: { projectId: string }) {
           Open Full Flowchart Canvas <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
-      <ol className="mt-3 flex items-stretch overflow-x-auto rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
+      {/* "relative" keeps the steps' absolutely positioned screen-reader labels inside this scroller; without it they widen the page on phones. */}
+      <ol className="relative mt-3 flex items-stretch overflow-x-auto rounded-lg border border-neutral-200 bg-white p-4 shadow-sm">
         {steps.map((step, i) => {
           const kind = stepIcons[step.kind];
           const Icon = kind.icon;

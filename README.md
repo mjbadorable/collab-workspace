@@ -208,3 +208,5 @@ npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+> **Shared Wi-Fi:** use `npm run dev:local` instead. It binds to `127.0.0.1` only; plain `npm run dev` is reachable from other devices on your network (handy for phone testing), including the localhost-only routes such as Git push.

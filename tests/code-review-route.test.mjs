@@ -20,6 +20,7 @@ let calls;
 let repoIsPrivate;
 let githubStatus;
 let diffText;
+let githubReply; // when set, answers GitHub requests itself: (headers) => Response
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input?.url ?? input);
   const headers = Object.fromEntries(new Headers(init.headers ?? input?.headers));
@@ -30,6 +31,7 @@ globalThis.fetch = async (input, init = {}) => {
       : Response.json({ msg: "invalid JWT" }, { status: 401 });
   }
   if (url.startsWith("https://api.github.com/")) {
+    if (githubReply) return githubReply(headers);
     if (githubStatus !== 200) return new Response("", { status: githubStatus });
     if (headers.accept === "application/vnd.github.v3.diff") return new Response(diffText);
     return Response.json({ private: repoIsPrivate });
@@ -61,6 +63,7 @@ beforeEach(() => {
   repoIsPrivate = false;
   githubStatus = 200;
   diffText = DIFF;
+  githubReply = null;
   for (const name of ["GEMINI_API_KEY", "REVIEW_MODEL", "REVIEW_PROVIDER_ZERO_RETENTION", "REVIEW_ALLOW_PRIVATE_FREE_TIER", "GITHUB_TOKEN", "GITHUB_TOKEN_ALLOW_REMOTE", "VERCEL"]) delete process.env[name];
 });
 
@@ -159,6 +162,91 @@ describe("POST /api/code-review guards", () => {
       assert.equal(gemini().length, 0);
       assert.ok(github().every((c) => !c.headers.authorization), "visibility is checked anonymously");
     }
+  });
+
+  const RESET = Math.floor(Date.now() / 1000) + 1800;
+  const limitBody = { message: "API rate limit exceeded for 203.0.113.9. (But here's the good news: authenticated requests get a higher limit.)" };
+  const limits = {
+    "403 with no requests remaining": () => new Response("", { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(RESET) } }),
+    "403 with a rate-limit body": () => Response.json(limitBody, { status: 403 }),
+    "429 with retry-after": () => new Response("", { status: 429, headers: { "retry-after": "120" } }),
+  };
+  const clock = (epochMs) => new Date(epochMs).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ");
+
+  it("reports a GitHub rate limit on the local public check as 429, not as private code", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    for (const [name, reply] of Object.entries(limits)) {
+      calls = [];
+      githubReply = reply;
+      const res = await post(local());
+      assert.deepEqual([res.status, res.body.code], [429, "github_limit"], name);
+      assert.match(res.body.error, /^GitHub anonymous rate limit reached/, name);
+      assert.match(res.body.error, /Wait for reset or add a read-only GITHUB_TOKEN to \.env\.local\./, name);
+      assert.doesNotMatch(res.body.error, /free Gemini|private|203\.0\.113/i, name);
+      assert.equal(gemini().length, 0, name);
+    }
+  });
+
+  it("says when the limit resets, if GitHub says so", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    githubReply = limits["403 with no requests remaining"];
+    assert.ok((await post(local())).body.error.includes(`(resets at ${clock(RESET * 1000)})`));
+    githubReply = limits["429 with retry-after"];
+    const before = Date.now();
+    const { body } = await post(local());
+    assert.ok([before, Date.now()].some((t) => body.error.includes(`(resets at ${clock(t + 120_000)})`)), body.error);
+    githubReply = limits["403 with a rate-limit body"];
+    assert.doesNotMatch((await post(local())).body.error, /resets at/);
+  });
+
+  it("still treats an ordinary 403 as unconfirmed, so private code stays blocked", async () => {
+    process.env.GEMINI_API_KEY = AI_KEY;
+    githubReply = () => Response.json({ message: "Resource not accessible" }, { status: 403, headers: { "x-ratelimit-remaining": "57" } });
+    const res = await post(local());
+    assert.deepEqual([res.status, res.body.code], [403, "private_blocked"]);
+    assert.equal(gemini().length, 0);
+  });
+
+  describe("when the anonymous check is rate limited and the server has a GITHUB_TOKEN", () => {
+    const withToken = (tokenReply) => (headers) => (headers.authorization ? tokenReply() : limits["403 with no requests remaining"]());
+    beforeEach(() => {
+      process.env.GEMINI_API_KEY = AI_KEY;
+      process.env.GITHUB_TOKEN = SERVER_PAT;
+    });
+
+    it("asks again with the token and lets a public repo through", async () => {
+      githubReply = withToken(() => Response.json({ private: false }));
+      const res = await post(local());
+      // 200 with uncommitted changes, 422 on a clean checkout: either way the gate opened.
+      assert.ok([200, 422].includes(res.status), `${res.status} ${res.body.error}`);
+      assert.deepEqual(github().map((c) => c.headers.authorization ?? null), [null, `Bearer ${SERVER_PAT}`]);
+      assert.ok(!JSON.stringify(gemini()).includes(SERVER_PAT));
+    });
+
+    it("keeps a private repo blocked even though the token can read it", async () => {
+      for (const body of [{ private: true }, {}]) {
+        githubReply = withToken(() => Response.json(body));
+        const res = await post(local());
+        assert.deepEqual([res.status, res.body.code], [403, "private_blocked"], JSON.stringify(body));
+        assert.equal(gemini().length, 0);
+      }
+    });
+
+    it("reports the rate limit when the token cannot help", async () => {
+      for (const reply of [limits["403 with no requests remaining"], () => new Response("", { status: 401 }), () => new Response("", { status: 404 })]) {
+        githubReply = withToken(reply);
+        const res = await post(local());
+        assert.deepEqual([res.status, res.body.code], [429, "github_limit"]);
+        assert.match(res.body.error, /GITHUB_TOKEN/);
+        assert.equal(gemini().length, 0);
+      }
+    });
+
+    it("does not spend the token while anonymous requests still work", async () => {
+      githubReply = () => Response.json({ private: true });
+      await post(local());
+      assert.ok(github().length === 1 && !github()[0].headers.authorization);
+    });
   });
 
   it("lets either opt-in review a private repo", async () => {

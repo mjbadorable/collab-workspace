@@ -111,8 +111,9 @@ function PortfolioRow({ project, items }: { project: ProjectRecord; items: Store
     <li className="flex items-center gap-3 px-4 py-3">
       <ProjectAvatar project={project} className="h-10 w-10 text-lg" />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <Link href={`/projects/${project.id}`} className="truncate text-sm font-semibold hover:text-red-600">
+        {/* On phones the badges may wrap under the name, which leaves the name as much room as possible. */}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
+          <Link href={`/projects/${project.id}`} className="max-w-full truncate text-sm font-semibold hover:text-red-600">
             {project.name}
           </Link>
           <span className="shrink-0 rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] text-neutral-600">{project.identifier}</span>
@@ -123,8 +124,8 @@ function PortfolioRow({ project, items }: { project: ProjectRecord; items: Store
       <div className="hidden md:block">
         <ProjectEnvBadge project={project} />
       </div>
-      <div className="w-24 shrink-0 sm:w-32">
-        <div className="flex items-center justify-between text-xs text-neutral-600">
+      <div className="w-20 shrink-0 sm:w-32">
+        <div className="flex items-center justify-between gap-1 text-xs text-neutral-600">
           <span className="tabular-nums">
             {done}/{total}
           </span>
@@ -272,7 +273,8 @@ function CommandCenter({ projects, workspaceId, onOpenGate }: { projects: Projec
         <KpiCard label="Active Cycles" value={activeCycles} context={`across ${projects.length} ${projects.length === 1 ? "project" : "projects"}`} icon={RefreshCw} tone="purple" />
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-3">
+      {/* grid-cols-1 lets the single phone column shrink, so long titles truncate instead of widening the page. */}
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
           <Panel title="Project Portfolio" action={{ label: "View All →", href: "/projects" }}>
             {boards.length === 0 ? (
@@ -335,7 +337,7 @@ function CommandCenter({ projects, workspaceId, onOpenGate }: { projects: Projec
         </div>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Panel title="Recent Activity" action={{ label: "View All →", href: "/inbox" }}>
           {events.length === 0 ? (
             <EmptyNote>No activity yet. Task changes and health alerts appear here.</EmptyNote>
