@@ -7,6 +7,7 @@ import PrivateBadge from "@/components/private-badge";
 import ProjectAvatar from "@/components/project-avatar";
 import { useProjects } from "@/lib/projects-context";
 import type { ProjectRecord } from "@/lib/projects";
+import { safeHttpUrl } from "@/lib/safe-url";
 import LiveWorkItems from "./live-work-items";
 import { progressOf } from "./project-card";
 import ProjectEnvBadge from "./env-badge";
@@ -52,13 +53,13 @@ function HubCard({ project, drag }: { project: ProjectRecord; drag: DragProps })
               </div>
               <div className="flex items-center gap-1 text-neutral-400">
                 <ProjectMoveControls projectId={project.id} name={project.name} />
-                {project.github_url && (
-                  <a href={project.github_url} target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
+                {safeHttpUrl(project.github_url) && (
+                  <a href={safeHttpUrl(project.github_url)!} target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
                     <GitFork className="h-4 w-4" aria-hidden />
                   </a>
                 )}
-                {project.live_url && (
-                  <a href={project.live_url} target="_blank" rel="noopener noreferrer" aria-label="Live app" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
+                {safeHttpUrl(project.live_url) && (
+                  <a href={safeHttpUrl(project.live_url)!} target="_blank" rel="noopener noreferrer" aria-label="Live app" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
                     <ExternalLink className="h-4 w-4" aria-hidden />
                   </a>
                 )}

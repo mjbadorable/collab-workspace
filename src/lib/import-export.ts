@@ -36,11 +36,13 @@ const CSV_HEADERS = [
 
 // ---------------------------------------------------------------- export
 
-// RFC 4180: a field with a comma, quote or line break is wrapped in quotes, and quotes inside it are doubled.
-const csvField = (value: string | number) => {
-  const text = String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-};
+// RFC 4180 + CWE-1236 spreadsheet formula neutralization: prefix leading formula triggers with a single quote,
+// then quote fields containing commas, quotes, or line breaks.
+export function csvField(value: string | number): string {
+  const raw = String(value);
+  const safe = /^[\s]*[=+\-@|]|^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
 
 const liveItems = (items: StoredWorkItem[]) => items.filter((i) => !i.deleted_at).sort((a, b) => a.seq - b.seq);
 

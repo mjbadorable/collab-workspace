@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { AlertCircle, CircleDot, GitBranch, GitFork, Star } from "lucide-react";
+import { authHeaders } from "@/lib/client-auth";
 import { reviewHref, type RefType } from "@/lib/code-review";
 
 type Commit = {
@@ -114,7 +115,8 @@ export default function GithubActivity({
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
-    fetch(`/api/github-activity?url=${encodeURIComponent(url)}`, { signal: controller.signal })
+    authHeaders()
+      .then((headers) => fetch(`/api/github-activity?url=${encodeURIComponent(url)}`, { signal: controller.signal, headers }))
       .then((res) => res.json() as Promise<ApiResponse>)
       .then((data) => {
         if (data.ok) setResult({ url, activity: { ...data.repo, commits: data.commits, pulls: data.pulls }, error: null });
@@ -154,13 +156,16 @@ export default function GithubActivity({
   }
 
   if (!current.activity) {
+    const safeGithub = safeUrl(url);
     return (
       <section aria-label="Live Repository Activity" className={`${card} flex flex-wrap items-center gap-2 p-4 text-sm`}>
         <AlertCircle className="h-4 w-4 shrink-0 text-amber-500" aria-hidden />
         <span className="text-neutral-600">{current.error}</span>
-        <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-red-600 hover:underline">
-          View on GitHub ↗
-        </a>
+        {safeGithub && (
+          <a href={safeGithub} target="_blank" rel="noopener noreferrer" className="font-medium text-red-600 hover:underline">
+            View on GitHub ↗
+          </a>
+        )}
       </section>
     );
   }

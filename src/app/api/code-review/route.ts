@@ -12,8 +12,10 @@ const MAX_RAW_DIFF_CHARS = 4_000_000;
 const MAX_TRACKED_FILES = 500;
 const MAX_UNTRACKED_FILES = 100;
 const FILES_PER_GIT_CALL = 50;
-// Off localhost only (see burstLimiter).
-const overBurstLimit = burstLimiter(5);
+// Off localhost only: per-user minute burst + daily cap (see burstLimiter).
+const overMinuteLimit = burstLimiter(5, 60_000);
+const overDailyLimit = burstLimiter(30, 86_400_000);
+const overBurstLimit = (key?: string) => overMinuteLimit(key) || overDailyLimit(key);
 
 // SSRF guard: GitHub requests only ever go to this host, with a validated owner, repo and ref in the path.
 const API_HOST = "https://api.github.com";
@@ -219,10 +221,15 @@ async function readWorkingTreeDiff(cwd: string): Promise<{ raw: string; skipped:
 // ---------------------------------------------------------------- handler
 
 async function review(request: Request): Promise<Response> {
-  const caller = await checkCaller(request, overBurstLimit, {
-    signIn: "Sign in to run an AI review.",
-    tooMany: "Too many reviews in a short time. Wait a minute and try again.",
-  });
+  const caller = await checkCaller(
+    request,
+    overBurstLimit,
+    {
+      signIn: "Sign in to run an AI review.",
+      tooMany: "Too many reviews in a short time. Wait a minute and try again.",
+    },
+    { requireReviewAllowlist: true }
+  );
   if (caller instanceof Response) return caller;
   const { local } = caller;
   const read = await readJsonBody(request, MAX_BODY_CHARS);

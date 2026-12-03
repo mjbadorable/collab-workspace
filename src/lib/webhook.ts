@@ -1,4 +1,6 @@
 // Client side of the webhook alerts: where a project's webhook URL is stored and how an alert is sent.
+import { authHeaders } from "./client-auth";
+
 export type AlertState = "online" | "offline" | "info";
 
 const key = (projectId: string) => `collab-workspace:webhook:${projectId}`;
@@ -34,7 +36,7 @@ export async function sendWebhookAlert(alert: {
   try {
     const res = await fetch("/api/webhook-alert", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(alert),
     });
     const data = (await res.json()) as { ok: boolean; error?: string };

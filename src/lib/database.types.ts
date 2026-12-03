@@ -78,6 +78,7 @@ export type Database = {
       device_handoffs: {
         Row: {
           code: string;
+          user_id: string;
           snapshot: Json;
           memo: string | null;
           source_device: string | null;
@@ -86,6 +87,7 @@ export type Database = {
         };
         Insert: {
           code: string;
+          user_id?: string;
           snapshot: Json;
           memo?: string | null;
           source_device?: string | null;
@@ -94,6 +96,7 @@ export type Database = {
         };
         Update: Partial<{
           code: string;
+          user_id: string;
           snapshot: Json;
           memo: string | null;
           source_device: string | null;

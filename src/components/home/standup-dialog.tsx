@@ -8,6 +8,7 @@ import { downloadFile } from "@/lib/project-report";
 import { useAuth } from "@/lib/auth-context";
 import { useProfile } from "@/lib/profile-context";
 import type { ProjectRecord } from "@/lib/projects";
+import { authHeaders } from "@/lib/client-auth";
 import { useProjects } from "@/lib/projects-context";
 import { useWorkspaces } from "@/lib/workspace-context";
 import { loadWorkItems, workItemKey, type StoredWorkItem } from "@/lib/work-items-storage";
@@ -173,7 +174,8 @@ function StandupBody({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const controller = new AbortController();
     for (const url of new Set(projects.map((p) => p.live_url).filter(Boolean))) {
-      fetch(`/api/health-check?url=${encodeURIComponent(url)}`, { signal: controller.signal })
+      authHeaders()
+        .then((headers) => fetch(`/api/health-check?url=${encodeURIComponent(url)}`, { signal: controller.signal, headers }))
         .then((r) => r.json())
         .then((d: { ok: boolean; status: number; latencyMs: number }) => {
           const result: HealthResult = d.ok ? { state: "ok", status: d.status, latencyMs: d.latencyMs } : { state: "down" };

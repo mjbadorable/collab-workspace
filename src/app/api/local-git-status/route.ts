@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { DASHBOARD_FLEET_IDS, FLEET_PATHS, isLocalhost } from "@/lib/fleet-paths";
+import { DASHBOARD_FLEET_IDS, FLEET_PATHS } from "@/lib/fleet-paths";
+import { isLocalRequest, NO_STORE } from "@/lib/review-guards";
 
 const run = promisify(execFile);
 
@@ -130,8 +131,7 @@ async function repoStatus(projectId: string): Promise<RepoStatus> {
 export async function GET(request: Request) {
   // Reading request data also keeps this handler at request time: with Cache Components on, a GET route that
   // touches none would be prerendered at build and never see the real working tree.
-  const host = request.headers.get("host");
-  if (process.env.NODE_ENV === "production" && !isLocalhost(host)) return Response.json(CLOUD);
+  if (!isLocalRequest(request)) return Response.json(CLOUD, { headers: NO_STORE });
 
   const params = new URL(request.url).searchParams;
 

@@ -1,6 +1,7 @@
 // Structure for new and re-analyzed projects: what /api/github-breakdown returns, and how it is applied locally
 // without ever overwriting the user's own modules, cycles or metadata with nothing.
 import { localDateIso } from "./checklist";
+import { authHeaders } from "./client-auth";
 import { createCycle, getCycles } from "./cycles";
 import { createModule, getModules } from "./modules";
 import type { ProjectRecord } from "./projects";
@@ -36,7 +37,7 @@ export type Breakdown =
 export async function requestBreakdown(url: string, token: string): Promise<Breakdown> {
   const res = await fetch("/api/github-breakdown", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: await authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ url, token: token.trim() || undefined }),
   });
   return (await res.json()) as Breakdown;

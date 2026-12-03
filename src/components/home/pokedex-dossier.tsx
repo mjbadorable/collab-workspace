@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Check, ExternalLink, GitFork } from "lucide-react";
 import ProjectAvatar from "@/components/project-avatar";
 import type { ProjectRecord } from "@/lib/projects";
+import { safeHttpUrl } from "@/lib/safe-url";
 import LiveWorkItems from "./live-work-items";
 import PokedexRadar, { projectLevel } from "./pokedex-radar";
 
@@ -81,13 +82,13 @@ export function Dossier({ project }: { project: ProjectRecord }) {
               </p>
             </div>
             <div className="flex gap-1 text-neutral-400">
-              {project.github_url && (
-                <a href={project.github_url} target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
+              {safeHttpUrl(project.github_url) && (
+                <a href={safeHttpUrl(project.github_url)!} target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
                   <GitFork className="h-4 w-4" aria-hidden />
                 </a>
               )}
-              {project.live_url && (
-                <a href={project.live_url} target="_blank" rel="noopener noreferrer" aria-label="Live app" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
+              {safeHttpUrl(project.live_url) && (
+                <a href={safeHttpUrl(project.live_url)!} target="_blank" rel="noopener noreferrer" aria-label="Live app" className="rounded p-1 hover:bg-neutral-100 hover:text-neutral-700">
                   <ExternalLink className="h-4 w-4" aria-hidden />
                 </a>
               )}

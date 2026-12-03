@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
-import { FLEET_PATHS, isLocalhost } from "@/lib/fleet-paths";
+import { FLEET_PATHS } from "@/lib/fleet-paths";
+import { isLocalRequest, NO_STORE } from "@/lib/review-guards";
 
 // The only route that writes to a repo, and only to its remote: two whitelisted git commands, no user-supplied
-// arguments, arguments passed as an array (never a shell), localhost only.
+// arguments, arguments passed as an array (never a shell), local dev only.
 
 const run = promisify(execFile);
 
@@ -16,10 +17,21 @@ type Action = (typeof ACTIONS)[number];
 // One push or fetch per repo at a time, so a double click cannot start two.
 const busy = new Set<string>();
 
-const fail = (error: string, status: number, stderr?: string) => Response.json({ ok: false, error, ...(stderr ? { stderr } : {}) }, { status });
+const fail = (error: string, status: number, stderr?: string) =>
+  Response.json({ ok: false, error, ...(stderr ? { stderr } : {}) }, { status, headers: NO_STORE });
 
 // Remote URLs can carry credentials (https://user:token@host/...), and git echoes them in some errors.
 const scrub = (text: string) => text.replace(/:\/\/[^/@\s]+@/g, "://***@").slice(0, MAX_OUTPUT);
+
+// Strip application secrets before invoking git so local git hooks cannot read server API keys.
+const SECRET_ENV_PATTERN = /(GEMINI|GITHUB|SUPABASE|OPENAI|ANTHROPIC|SECRET|API_KEY|SERVICE_ROLE)/i;
+function safeGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: process.env.NODE_ENV, GIT_TERMINAL_PROMPT: "0" };
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && !SECRET_ENV_PATTERN.test(k)) env[k] = v;
+  }
+  return env;
+}
 
 type GitResult = { ok: true; stdout: string; stderr: string } | { ok: false; stdout: string; stderr: string; message: string };
 
@@ -30,8 +42,7 @@ async function git(cwd: string, args: string[]): Promise<GitResult> {
       timeout: TIMEOUT_MS,
       windowsHide: true,
       maxBuffer: 1024 * 1024,
-      // Fail instead of waiting on a credential prompt nobody can answer.
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      env: safeGitEnv(),
     });
     return { ok: true, stdout, stderr };
   } catch (e) {
@@ -69,20 +80,19 @@ function parseBody(value: unknown): { project: string; action: Action } | null {
 
 // { project, action: "push" | "fetch" } -> runs `git push origin <current branch>` or `git fetch origin`.
 export async function POST(request: Request) {
-  if (!isLocalhost(request.headers.get("host"))) return fail("Git actions only run in a local dev environment", 403);
+  if (!isLocalRequest(request)) return fail("Git actions only run in a local dev environment", 403);
 
-  // A page on another site could make the browser POST here. Browsers always send Origin on cross-site POSTs;
-  // and requiring JSON forces a CORS preflight that this route never approves.
+  // Require an explicit same-origin Origin header so cross-site pages and non-browser clients cannot trigger a push.
   const origin = request.headers.get("origin");
-  if (origin !== null) {
-    let originHost: string | null = null;
+  let originHost: string | null = null;
+  if (origin) {
     try {
       originHost = new URL(origin).host;
     } catch {
       // unparsable origin: rejected below
     }
-    if (!originHost || originHost !== request.headers.get("host")) return fail("Cross-origin request refused", 403);
   }
+  if (!originHost || originHost !== request.headers.get("host")) return fail("Cross-origin or missing Origin request refused", 403);
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return fail("Expected a JSON body", 400);
 
   let body: unknown;
@@ -115,7 +125,7 @@ export async function POST(request: Request) {
       const detail = scrub(result.stderr || result.stdout);
       return fail(detail.trim().split("\n").filter(Boolean).pop() ?? result.message, 500, detail);
     }
-    return Response.json({ ok: true, action: parsed.action, stdout: scrub(result.stdout), stderr: scrub(result.stderr) });
+    return Response.json({ ok: true, action: parsed.action, stdout: scrub(result.stdout), stderr: scrub(result.stderr) }, { headers: NO_STORE });
   } finally {
     busy.delete(cwd);
   }

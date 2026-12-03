@@ -1,6 +1,6 @@
-import { isLocalhost } from "@/lib/fleet-paths";
 import { suggestIdentifier } from "@/lib/identifier";
 import type { StarterCycle, StarterModule } from "@/lib/project-scaffold";
+import { isLocalRequest, readJsonBody, verifiedUserId } from "@/lib/review-guards";
 
 const TIMEOUT_MS = 8000;
 const MAX_README_CHARS = 200_000;
@@ -32,7 +32,7 @@ function parseRepo(input: string): { owner: string; repo: string } | null {
   if (!["github.com", "www.github.com"].includes(url.hostname.toLowerCase())) return null;
   const [owner, rawRepo] = url.pathname.split("/").filter(Boolean);
   const repo = rawRepo?.replace(/\.git$/i, "");
-  if (!owner || !repo || !NAME_PATTERN.test(owner) || !NAME_PATTERN.test(repo)) return null;
+  if (!owner || !repo || [owner, repo].some((p) => !NAME_PATTERN.test(p) || p === "." || p === "..")) return null;
   return { owner, repo };
 }
 
@@ -310,12 +310,14 @@ async function fetchWithTimeout(url: string, headers: HeadersInit) {
 // never smuggle extra header lines.
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,255}$/;
 
-// The server's own GITHUB_TOKEN can read every repo its owner can. On a public deployment that would let any visitor
-// read private repos through this route, so it is only used for requests from this machine, unless explicitly allowed.
-function serverToken(request: Request): string {
+// The server's own GITHUB_TOKEN can read every repo its owner can. In production it is only used when
+// GITHUB_TOKEN_ALLOW_REMOTE=true AND the caller has a verified Supabase session (never via a spoofed Host header).
+async function serverToken(request: Request): Promise<string> {
   const token = process.env.GITHUB_TOKEN?.trim() ?? "";
   if (!TOKEN_PATTERN.test(token)) return "";
-  return isLocalhost(request.headers.get("host")) || process.env.GITHUB_TOKEN_ALLOW_REMOTE === "true" ? token : "";
+  if (isLocalRequest(request)) return token;
+  if (process.env.GITHUB_TOKEN_ALLOW_REMOTE === "true" && (await verifiedUserId(request))) return token;
+  return "";
 }
 
 // With a token the file comes from the contents API (works for private repos); without one, from raw.githubusercontent.com.
@@ -343,7 +345,7 @@ async function analyze(rawUrl: string, requestToken: string, request: Request): 
 
   const given = requestToken.trim();
   if (given && !TOKEN_PATTERN.test(given)) return fail("That does not look like a GitHub token.", 400);
-  const token = given || serverToken(request);
+  const token = given || (await serverToken(request));
 
   let meta: {
     name: string;
@@ -421,12 +423,8 @@ export async function GET(request: Request) {
 
 // { url, token? }: the token travels in the body, never in a URL, and is used for this one request only.
 export async function POST(request: Request) {
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return fail("Invalid request.", 400);
-  }
-  const { url, token } = (typeof body === "object" && body !== null ? body : {}) as { url?: unknown; token?: unknown };
+  const read = await readJsonBody(request, 10_000);
+  if (read instanceof Response) return read;
+  const { url, token } = (typeof read.body === "object" && read.body !== null ? read.body : {}) as { url?: unknown; token?: unknown };
   return analyze(typeof url === "string" ? url : "", typeof token === "string" ? token : "", request);
 }

@@ -6,6 +6,7 @@ import { BarChart3, ExternalLink, GitFork, Landmark, Network, Pencil, RefreshCw,
 import ProjectAvatar, { isPokeballProject } from "@/components/project-avatar";
 import type { ProjectRecord } from "@/lib/projects";
 import { useProjects } from "@/lib/projects-context";
+import { safeHttpUrl } from "@/lib/safe-url";
 import type { StoredWorkItem } from "@/lib/work-items-storage";
 import { UptimeBadge, UptimeSparkline } from "./health-pill";
 import { healthDot, healthLabel, useHealth } from "./use-health";
@@ -90,9 +91,9 @@ function HealthMonitor({ project }: { project: ProjectRecord }) {
       )}
 
       <div className="mt-2 flex flex-wrap gap-2 text-xs">
-        {project.github_url && (
+        {safeHttpUrl(project.github_url) && (
           <a
-            href={project.github_url}
+            href={safeHttpUrl(project.github_url)!}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2 py-1 text-neutral-700 hover:bg-neutral-100"
@@ -100,9 +101,9 @@ function HealthMonitor({ project }: { project: ProjectRecord }) {
             <GitFork className="h-3.5 w-3.5" aria-hidden /> GitHub
           </a>
         )}
-        {project.live_url && (
+        {safeHttpUrl(project.live_url) && (
           <a
-            href={project.live_url}
+            href={safeHttpUrl(project.live_url)!}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2 py-1 text-neutral-700 hover:bg-neutral-100"

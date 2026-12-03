@@ -13,6 +13,7 @@ import ProjectAvatar from "@/components/project-avatar";
 import DeploymentGateModal from "@/components/projects/deployment-gate-modal";
 import ExportReportDialog from "@/components/projects/export-report-dialog";
 import { GitActionMenu } from "@/components/projects/git-action-controls";
+import { safeHttpUrl } from "@/lib/safe-url";
 import type { ProjectRecord } from "@/lib/projects";
 
 // Sub-navigation, grouped. `slug` is the path under /projects/<id>.
@@ -112,14 +113,14 @@ export default function ProjectHeader({ project }: { project: ProjectRecord }) {
         </div>
         <Completion project={project} />
         <div className="flex flex-wrap items-center gap-2">
-          {project.github_url && (
-            <a href={project.github_url} target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub repository" className={actionClass}>
+          {safeHttpUrl(project.github_url) && (
+            <a href={safeHttpUrl(project.github_url)!} target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub repository" className={actionClass}>
               <GitFork className="h-3.5 w-3.5" aria-hidden />
               <span className="hidden xl:inline">GitHub</span>
             </a>
           )}
-          {project.live_url && (
-            <a href={project.live_url} target="_blank" rel="noopener noreferrer" aria-label="Live app" title="Live app" className={actionClass}>
+          {safeHttpUrl(project.live_url) && (
+            <a href={safeHttpUrl(project.live_url)!} target="_blank" rel="noopener noreferrer" aria-label="Live app" title="Live app" className={actionClass}>
               <ExternalLink className="h-3.5 w-3.5" aria-hidden />
               <span className="hidden xl:inline">Live App</span>
             </a>

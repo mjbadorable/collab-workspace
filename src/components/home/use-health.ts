@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { logActivity } from "@/lib/activity-log";
+import { authHeaders } from "@/lib/client-auth";
 import { getProjects } from "@/lib/projects";
 import { getWebhookUrl, sendWebhookAlert } from "@/lib/webhook";
 
@@ -153,7 +154,8 @@ export function useHealth(url: string): {
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
-    fetch(`/api/health-check?url=${encodeURIComponent(url)}`, { signal: controller.signal })
+    authHeaders()
+      .then((headers) => fetch(`/api/health-check?url=${encodeURIComponent(url)}`, { signal: controller.signal, headers }))
       .then((r) => r.json())
       .then((d: { ok: boolean; status: number; latencyMs: number }) => {
         appendSample(url, { ts: Date.now(), ok: d.ok, status: d.ok ? d.status : 0, latencyMs: d.ok ? d.latencyMs : 0 });

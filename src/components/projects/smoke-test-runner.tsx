@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Check, ClipboardCopy, Loader2, MinusCircle, Play, RotateCw, X } from "lucide-react";
+import { authHeaders } from "@/lib/client-auth";
 import { getSentinelEvents, SENTINEL_IGNORE_HEADER } from "@/lib/error-sentinel";
 import { useProjects } from "@/lib/projects-context";
 
@@ -22,7 +23,7 @@ const LOCAL_NOTICE = "Live Git telemetry available in local dev environment";
 async function probe(url: string, signal: AbortSignal): Promise<Probe | null> {
   const started = performance.now();
   try {
-    const res = await fetch(url, { signal, cache: "no-store", headers: { [SENTINEL_IGNORE_HEADER]: "1" } });
+    const res = await fetch(url, { signal, cache: "no-store", headers: await authHeaders({ [SENTINEL_IGNORE_HEADER]: "1" }) });
     const latencyMs = Math.round(performance.now() - started);
     let body: Record<string, unknown> | null = null;
     try {

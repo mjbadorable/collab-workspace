@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, CircleAlert, ClipboardCopy, Loader2, MinusCircle, RotateCw, TriangleAlert, X } from "lucide-react";
 import { PushNowButton } from "@/components/projects/git-action-controls";
+import { authHeaders } from "@/lib/client-auth";
 import { useProjects } from "@/lib/projects-context";
 import { GIT_REFRESH_EVENT } from "@/lib/use-git-action";
 import { getWebhookUrl, isWebhookUrl, sendWebhookAlert, setWebhookUrl } from "@/lib/webhook";
@@ -50,7 +51,11 @@ async function readGit(projectId: string, signal: AbortSignal): Promise<GitState
 async function readHealth(liveUrl: string | null | undefined, signal: AbortSignal): Promise<HealthState> {
   if (!liveUrl) return { kind: "no-url" };
   try {
-    const res = await fetch(`/api/health-check?url=${encodeURIComponent(liveUrl)}`, { signal, cache: "no-store" });
+    const res = await fetch(`/api/health-check?url=${encodeURIComponent(liveUrl)}`, {
+      signal,
+      cache: "no-store",
+      headers: await authHeaders(),
+    });
     const data = (await res.json()) as { ok?: boolean; status?: number; latencyMs?: number };
     return { kind: "result", ok: data.ok === true, status: data.status ?? 0, latencyMs: data.latencyMs ?? 0 };
   } catch {

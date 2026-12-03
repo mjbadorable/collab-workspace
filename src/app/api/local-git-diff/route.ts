@@ -1,6 +1,6 @@
 import path from "node:path";
-import { isLocalhost } from "@/lib/fleet-paths";
 import { git, isBlockedPath, readUntracked, resolveRepoCwd, syntheticAddition } from "@/lib/local-git-helpers";
+import { isLocalRequest, NO_STORE } from "@/lib/review-guards";
 
 // Read-only: git is only asked for status and diffs, and file contents are only read to describe untracked files.
 
@@ -84,8 +84,8 @@ function cleanRelative(raw: string): string | null {
 // ?project=<id>            -> every uncommitted file with its +/- counts
 // ?project=<id>&file=<rel> -> the unified diff of one of those files
 export async function GET(request: Request) {
-  // Working-tree contents are only served to a browser talking to this machine directly (also keeps this handler dynamic).
-  if (!isLocalhost(request.headers.get("host"))) return Response.json({ isLocal: false, files: [] });
+  // Working-tree contents are only served in local dev directly (never in production or via spoofed Host).
+  if (!isLocalRequest(request)) return Response.json({ isLocal: false, files: [] }, { headers: NO_STORE });
 
   const params = new URL(request.url).searchParams;
   const projectId = params.get("project") ?? "collab-workspace";

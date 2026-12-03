@@ -59,9 +59,11 @@ summary: 2 to 4 plain sentences. effort: 1 (trivial) to 5 (large or subtle) to r
 walkthrough: one entry per changed file, with a short group name such as "API", "UI" or "Tests".
 sequence: up to 12 steps showing the runtime flow the change affects (from, to, action); empty if there is no meaningful flow.`;
 
+const escapeTag = (text: string, tag: string) => text.replace(new RegExp(`</${tag}>`, "gi"), `<\\/${tag}>`);
+
 function userPrompt({ projectName, target, diff, truncatedFiles }: AiReviewInput): string {
   const cut = truncatedFiles.length > 0 ? `\nCut or omitted for size (do not guess their contents): ${truncatedFiles.join(", ")}` : "";
-  return `Project: ${projectName}\nChange: ${target}${cut}\n\n<diff>\n${diff}\n</diff>`;
+  return `Project: ${projectName}\nChange: ${target}${cut}\n\n<diff>\n${escapeTag(diff, "diff")}\n</diff>`;
 }
 
 type GeminiResponse = {
@@ -109,7 +111,7 @@ export async function runAiCodeReview(input: AiReviewInput): Promise<AiReviewRes
     {
       systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
       contents: [{ role: "user", parts: [{ text: userPrompt(input) }] }],
-      generationConfig: { responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA },
+      generationConfig: { responseMimeType: "application/json", responseSchema: RESPONSE_SCHEMA, maxOutputTokens: 4096 },
     },
     TIMEOUT_MS,
     "Try a smaller change.",
@@ -140,7 +142,8 @@ export async function runAiReviewChat({ context, question }: { context: string; 
   const result = await generate(
     {
       systemInstruction: { parts: [{ text: CHAT_PROMPT }] },
-      contents: [{ role: "user", parts: [{ text: `<review>\n${context}\n</review>\n\nQuestion: ${question}` }] }],
+      contents: [{ role: "user", parts: [{ text: `<review>\n${escapeTag(context, "review")}\n</review>\n\nQuestion: ${question}` }] }],
+      generationConfig: { maxOutputTokens: 1024 },
     },
     CHAT_TIMEOUT_MS,
     "Try a shorter question.",

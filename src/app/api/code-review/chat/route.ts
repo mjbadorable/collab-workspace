@@ -7,8 +7,10 @@ export const maxDuration = 60;
 
 // The context is at most 20 KB of UTF-8; JSON escaping can grow it, so the raw body gets some headroom.
 const MAX_BODY_CHARS = 32_000;
-// Questions are cheaper than reviews, so the cap is looser; it is its own counter (see burstLimiter).
-const overBurstLimit = burstLimiter(10);
+// Questions are cheaper than reviews, so the cap is looser; per-user minute burst + daily cap.
+const overMinuteLimit = burstLimiter(10, 60_000);
+const overDailyLimit = burstLimiter(100, 86_400_000);
+const overBurstLimit = (key?: string) => overMinuteLimit(key) || overDailyLimit(key);
 
 const utf8 = new TextEncoder();
 
@@ -28,10 +30,15 @@ function parseBody(body: unknown): ChatRequest | string {
 }
 
 async function answer(request: Request): Promise<Response> {
-  const caller = await checkCaller(request, overBurstLimit, {
-    signIn: "Sign in to ask about a review.",
-    tooMany: "Too many questions in a short time. Wait a minute and try again.",
-  });
+  const caller = await checkCaller(
+    request,
+    overBurstLimit,
+    {
+      signIn: "Sign in to ask about a review.",
+      tooMany: "Too many questions in a short time. Wait a minute and try again.",
+    },
+    { requireReviewAllowlist: true }
+  );
   if (caller instanceof Response) return caller;
   const read = await readJsonBody(request, MAX_BODY_CHARS);
   if (read instanceof Response) return read;

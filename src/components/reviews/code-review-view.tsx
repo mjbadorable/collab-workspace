@@ -99,7 +99,8 @@ function RecentPicker({ url, refType, selected, onPick }: { url: string; refType
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/github-activity?url=${encodeURIComponent(url)}`, { signal: controller.signal })
+    apiHeaders()
+      .then((headers) => fetch(`/api/github-activity?url=${encodeURIComponent(url)}`, { signal: controller.signal, headers }))
       .then((res) => res.json() as Promise<ActivityResponse>)
       .then((data) =>
         setRecent(

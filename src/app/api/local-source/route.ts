@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
-import { FLEET_PATHS, isLocalhost, pickProjectRoot } from "@/lib/fleet-paths";
+import { FLEET_PATHS, pickProjectRoot } from "@/lib/fleet-paths";
+import { isLocalRequest, NO_STORE } from "@/lib/review-guards";
 
 // Read-only: this handler only ever lists directories and reads files. It never writes, never spawns a process.
 
@@ -11,10 +12,20 @@ const BINARY_SNIFF_BYTES = 8000;
 
 // Names that are never listed or read, even inside the project root: secrets and bulky generated folders.
 const BLOCKED_DIRS = new Set([".git", "node_modules", ".next", ".vercel", ".turbo"]);
+const EXTRA_SECRET_FILES = /^(\.npmrc|\.netrc|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials\.json|service[-_]?account[^/]*\.json)$/;
 const isBlockedName = (name: string, isDir: boolean) => {
   const lower = name.toLowerCase();
   if (isDir) return BLOCKED_DIRS.has(lower);
-  return lower === ".env" || lower.startsWith(".env.") || lower.endsWith(".pem") || lower.endsWith(".key") || lower.endsWith(".pfx");
+  return (
+    lower === ".env" ||
+    lower.startsWith(".env.") ||
+    lower.endsWith(".pem") ||
+    lower.endsWith(".key") ||
+    lower.endsWith(".pfx") ||
+    lower.endsWith(".p12") ||
+    lower.endsWith(".tfvars") ||
+    EXTRA_SECRET_FILES.test(lower)
+  );
 };
 
 type Entry = { name: string; path: string; type: "dir" | "file"; size: number };
@@ -46,8 +57,8 @@ function isInside(root: string, target: string): boolean {
 
 // ?project=<id>&path=<relative path, "" for the root>
 export async function GET(request: Request) {
-  // Source code is only served to a browser talking to this machine directly (also keeps this handler dynamic).
-  if (!isLocalhost(request.headers.get("host"))) return Response.json({ isLocal: false, files: [] });
+  // Source code is only served in local dev directly (never in production or via spoofed Host).
+  if (!isLocalRequest(request)) return Response.json({ isLocal: false, files: [] }, { headers: NO_STORE });
 
   const params = new URL(request.url).searchParams;
   const projectId = params.get("project") ?? "collab-workspace";

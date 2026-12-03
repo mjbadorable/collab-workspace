@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { authHeaders } from "./client-auth";
 import { downloadFile } from "./project-report";
 
 const PREFIX = "collab-workspace:";
+// Webhook URLs contain secret tokens; keep them local to each device and never sync them via handoffs.
+const EXCLUDED_KEY_PREFIXES = [`${PREFIX}webhook:`];
 export const HANDOFF_VERSION = 1;
 export const CODE_LENGTH = 6;
 // The server mints codes from an alphabet with no I, O, 0 or 1 in it, so a code can be read out loud.
@@ -79,7 +82,7 @@ export function collectSnapshot(memo: string): HandoffSnapshot {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (!key?.startsWith(PREFIX) || LOCAL_ONLY_KEYS.includes(key)) continue;
+      if (!key?.startsWith(PREFIX) || LOCAL_ONLY_KEYS.includes(key) || EXCLUDED_KEY_PREFIXES.some((p) => key.startsWith(p))) continue;
       const value = localStorage.getItem(key);
       if (value !== null) data[key] = value;
     }
@@ -118,7 +121,9 @@ export function isSnapshot(value: unknown): value is HandoffSnapshot {
 export function applySnapshot(snapshot: HandoffSnapshot): { ok: boolean; count: number; error?: string } {
   if (!isSnapshot(snapshot)) return { ok: false, count: 0, error: "That handoff was made by a different version and cannot be restored here." };
 
-  const entries = Object.entries(snapshot.data).filter(([key]) => !LOCAL_ONLY_KEYS.includes(key));
+  const entries = Object.entries(snapshot.data).filter(
+    ([key]) => !LOCAL_ONLY_KEYS.includes(key) && !EXCLUDED_KEY_PREFIXES.some((p) => key.startsWith(p))
+  );
   try {
     for (const [key, value] of entries) localStorage.setItem(key, value);
   } catch {
@@ -139,7 +144,7 @@ export async function pushSnapshot(snapshot: HandoffSnapshot): Promise<PushResul
   try {
     const res = await fetch("/api/device-handoff", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(snapshot),
       cache: "no-store",
     });
@@ -167,7 +172,10 @@ export async function pushSnapshot(snapshot: HandoffSnapshot): Promise<PushResul
 export async function pullSnapshot(code: string): Promise<PullResult> {
   if (!isCode(code)) return { ok: false, error: `Enter the ${CODE_LENGTH}-character code shown on the other device.` };
   try {
-    const res = await fetch(`/api/device-handoff?code=${encodeURIComponent(code)}`, { cache: "no-store" });
+    const res = await fetch(`/api/device-handoff?code=${encodeURIComponent(code)}`, {
+      headers: await authHeaders(),
+      cache: "no-store",
+    });
     const body: unknown = await res.json();
     if (typeof body === "object" && body !== null) {
       const b = body as { ok?: boolean; snapshot?: unknown; error?: unknown };
@@ -184,7 +192,11 @@ export async function pullSnapshot(code: string): Promise<PullResult> {
 export async function burnSnapshot(code: string): Promise<void> {
   if (!isCode(code)) return;
   try {
-    await fetch(`/api/device-handoff?code=${encodeURIComponent(code)}`, { method: "DELETE", cache: "no-store" });
+    await fetch(`/api/device-handoff?code=${encodeURIComponent(code)}`, {
+      method: "DELETE",
+      headers: await authHeaders(),
+      cache: "no-store",
+    });
   } catch {
     // it expires on its own anyway
   }

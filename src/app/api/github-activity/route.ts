@@ -1,4 +1,4 @@
-import { isLocalhost } from "@/lib/fleet-paths";
+import { isLocalRequest, verifiedUserId } from "@/lib/review-guards";
 
 const TIMEOUT_MS = 8000;
 const COMMIT_COUNT = 5;
@@ -46,16 +46,18 @@ function parseRepo(input: string): { owner: string; repo: string } | null {
   if (!["github.com", "www.github.com"].includes(url.hostname.toLowerCase())) return null;
   const [owner, rawRepo] = url.pathname.split("/").filter(Boolean);
   const repo = rawRepo?.replace(/\.git$/i, "");
-  if (!owner || !repo || !NAME_PATTERN.test(owner) || !NAME_PATTERN.test(repo)) return null;
+  if (!owner || !repo || [owner, repo].some((p) => !NAME_PATTERN.test(p) || p === "." || p === "..")) return null;
   return { owner, repo };
 }
 
-// The server's GITHUB_TOKEN can read every repo its owner can, so on a public deployment it is only used when the
-// deployment opts in (GITHUB_TOKEN_ALLOW_REMOTE=true); requests from this machine can always use it.
-function serverToken(request: Request): string {
+// The server's GITHUB_TOKEN can read every repo its owner can, so in production it is only used when
+// GITHUB_TOKEN_ALLOW_REMOTE=true AND the caller has a verified Supabase session (never via a spoofed Host header).
+async function serverToken(request: Request): Promise<string> {
   const token = process.env.GITHUB_TOKEN?.trim() ?? "";
   if (!/^[A-Za-z0-9_-]{20,255}$/.test(token)) return "";
-  return isLocalhost(request.headers.get("host")) || process.env.GITHUB_TOKEN_ALLOW_REMOTE === "true" ? token : "";
+  if (isLocalRequest(request)) return token;
+  if (process.env.GITHUB_TOKEN_ALLOW_REMOTE === "true" && (await verifiedUserId(request))) return token;
+  return "";
 }
 
 const github = (path: string, token: string) =>
@@ -80,7 +82,7 @@ export async function GET(request: Request) {
   const parsed = parseRepo(new URL(request.url).searchParams.get("url") ?? "");
   if (!parsed) return fail("Not a valid GitHub repository URL.", 400);
   const { owner, repo } = parsed;
-  const token = serverToken(request);
+  const token = await serverToken(request);
 
   try {
     const [repoRes, commitsRes, pullsRes] = await Promise.all([
