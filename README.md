@@ -1,195 +1,145 @@
-# Silph DevOps — Collaborative Engineering Portal (`collab-workspace`)
+# Collab Workspace — Collaborative DevOps & Engineering Portal (`collab-workspace`)
 
 > **Architecture Style:** Cloud-Ready & Local-First Collaborative DevOps Control Plane  
 > **Live Production App:** [https://www.collabworkspace.dev](https://www.collabworkspace.dev)  
-> **Stack:** Next.js 16 (Turbopack) · React 19 · Tailwind CSS v4 · TypeScript · Supabase (PostgreSQL + RLS) · React Flow (`@xyflow/react`)
+> **Stack:** Next.js 16.4 (App Router · Turbopack) · React 19 · TypeScript 5 · Tailwind CSS v4 · Supabase (PostgreSQL · Auth · RLS · Realtime) · React Flow (`@xyflow/react`) · Google Gemini API · Vercel · Cloudflare
 
 ---
 
-## ⚡ Overview
+## Overview
 
-**Silph DevOps (`collab-workspace`)** is a developer control plane designed to plan, architect, monitor, and manage decoupled software projects from a single unified portal. 
+**Collab Workspace (`collab-workspace`)** is a multi-project DevOps control plane built to plan, architect, review, monitor, and manage decoupled software projects from one unified portal.
 
-Instead of embedding sub-projects directly into the workspace codebase, the portal functions as an independent **monitoring and command center**: you can plug in any external project or public GitHub repository to automatically break down its tech stack, discover open roadmap tasks, visualize end-to-end process flows, and monitor production uptime in real time.
+Instead of coupling sub-projects into a monorepo, the portal acts as an independent **engineering command center**: import any public or private GitHub repository to auto-detect its tech stack, scaffold starter modules and sprint cycles, visualize categorized process flows, run AI-assisted code reviews with cross-device cloud sync, monitor live uptime and latency, and track local working-tree git status across your project fleet.
 
 ---
 
-## 🛠️ Tech Stack & Architecture
+## Tech Stack & Architecture
 
 | Layer | Technologies Used | Key Responsibilities & Capabilities |
 |---|---|---|
-| **Frontend & UI** | Next.js 16 (App Router), React 19, Tailwind CSS v4, Lucide Icons | Partial Prerendering (PPR), Turbopack builds, responsive mobile drawer, Pokémon League theme, zero hydration errors |
-| **Process Flows & Diagrams** | React Flow (`@xyflow/react`) | Categorized read-only architectural visualizer (User Flow, System Flow, Backend Flow) with minimap, zoom/pan controls, and 1-click Mermaid export |
-| **Cloud Backend & Database** | Supabase (PostgreSQL), Supabase Auth, Row-Level Security (RLS) | `SECURITY DEFINER` stored procedures, granular RLS policies, teammate invitation system, realtime WebSocket channels |
-| **Local Persistence & Resilience** | Browser `localStorage` with reactive `useSyncExternalStore` | 100% offline-first preview mode, client-side WebP image compression (<40 KB) |
-| **DevOps & Infrastructure** | Vercel CI/CD, GitHub, SSRF-Guarded Health API (`/api/health-check`) | Automated production deploys on git push, continuous latency and HTTP status monitoring |
+| **Frontend & UI** | Next.js `16.4.6` (App Router, Turbopack, Cache Components, Partial Prefetching), React `19.3.0`, TypeScript `5`, Tailwind CSS `v4` (`@tailwindcss/turbopack`), Lucide Icons (`1.61`) | Responsive Obsidian Dark / Light themes, collapsible sidebar rail, global Command Palette (`Ctrl+K`), zero-dependency pure-SVG analytics charts, PWA manifest & offline sentinel |
+| **Diagrams & Architecture** | React Flow (`@xyflow/react` `12.12`) | Categorized process flow visualizer (User Flow, System Flow, Backend Flow), interactive step & 4-layer architecture editors, node runbooks, minimap, 1-click Mermaid export |
+| **Cloud Backend & Database** | Supabase (`@supabase/supabase-js` `2.118`): PostgreSQL, Auth, Row-Level Security (RLS), Realtime WebSockets & Presence | Verified JWT auth + production `AuthGate`, granular owner/workspace RLS, `SECURITY DEFINER` invite & admin-gated delete RPCs, Realtime Kanban & Team Room broadcast, cloud device handoffs, cloud AI review sync |
+| **AI Code Review** | Google Gemini API (`gemini-3.5-flash-lite` default via `REVIEW_MODEL`) | Structured diff & PR/commit reviews (`/api/code-review`), contextual follow-up Q&A chat (`/api/code-review/chat`), 1-click work-item creation & fix-prompt copy, per-user rate caps & `ALLOWED_REVIEW_EMAILS` gate |
+| **Local Persistence & Dev Tooling** | Browser `localStorage` (`useSyncExternalStore`), sandboxed local Git & Source APIs | Offline-first local preview mode on `127.0.0.1`, client-side WebP avatar compression, multi-repo fleet git monitor, live diff viewer, sandboxed 1-click push/fetch, Diagnostics Debugger Dock |
+| **Hosting, Edge & Security** | Vercel (CI/CD & Edge Caching), Cloudflare (DNS, `Full (strict)` SSL, TLS 1.2+, Always Use HTTPS, Bot Fight Mode, Managed & Custom WAF), Next.js HTTP Security Headers | Production `CSP`, `HSTS`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, IPv4/IPv6 SSRF + DNS-rebinding pinned-IP guard on `/api/health-check`, custom scanner-blocking WAF rules |
+| **Testing & Quality** | Node.js built-in test runner (`node:test`), TypeScript (`tsc --noEmit`), ESLint `9` (`eslint-config-next` `16.4.6`) | 125 automated unit & security tests across 7 suites with zero external test framework dependencies |
 
 ---
 
-## 🚀 Key Features
+## Key Features
 
-### 1. Multi-Project Control Plane
-- Dynamic collapsible sidebar tree for every registered project.
-- Projects Hub with live search, **All Projects** and **Joined** tabs, task completion progress meters, and direct links to GitHub repositories and live deployments.
+### 1. Multi-Project Control Plane & Fleet Management
+- Collapsible desktop sidebar rail (`[`) with movable/pinnable project trees, global Command Palette (`Ctrl+K`), and Dual Environment Switcher (Production vs. Staging/Testing).
+- Projects Hub with live search, **All Projects** / **Joined** tabs, completion progress meters, Pokédex Dossier 5-axis technical radar, and Fleet Technology Matrix.
 
-### 2. Plug & Play GitHub Breakdown API (`/api/github-breakdown`)
-- Paste any public GitHub repository link (e.g. `https://github.com/mjbadorable/Mastersoft-Grade-Encoding-Assistant`) into the **Create project** modal.
-- The system automatically parses `package.json` and `README.md` to:
-  - Detect project name, icon, and uppercase identifier (e.g. `MGEA`, `ERA`).
-  - Extract the live deployment URL and description.
-  - Automatically populate the **Frontend and Backend tech stack table**.
-  - Scan roadmap and feature tables to pre-populate initial work items on the Kanban board.
+### 2. Plug & Play Public & Private GitHub Import (`/api/github-breakdown`, `/api/github-activity`)
+- Paste any public or private GitHub repository URL into **Create project** (or re-run **Re-analyze & Structure from GitHub** in Project Settings).
+- Parses `package.json` and `README.md` to detect the frontend/backend tech stack, live URL, description, starter modules, active Cycle 1, and initial Kanban work items.
+- Streams live branch metadata, recent commits, pull requests, and deployment statuses with `429` rate-limit reporting and strict JWT gating for remote `GITHUB_TOKEN` usage.
 
-### 3. Live Production Health Monitoring
-- Active status monitor pings registered production URLs via `/api/health-check`.
-- Real-time indicator displaying status code (`200 OK`) and latency in milliseconds (`Latency ~142ms`).
-- SSRF protection rejecting non-HTTP(S) schemes and private/link-local IP addresses.
+### 3. AI Code Review & Follow-Up Chat (`/projects/[id]/reviews`)
+- Reviews either the local working-tree git diff or a remote GitHub PR/commit via `POST /api/code-review` using structured Gemini JSON output (30 KB line-annotated cap).
+- **Ask about this review** panel (`POST /api/code-review/chat`) keeps a 20-message thread per saved review with quick prompts and copyable replies.
+- Actionable findings: **+ Create Work Item**, **Copy Fix Prompt**, and **Resolve / Dismiss**, synced across devices via Supabase (`supabase/code_reviews.sql`) with local-first write-through.
+- Protected by Bearer JWT auth, per-user minute/daily caps, optional `ALLOWED_REVIEW_EMAILS`, `maxOutputTokens`, and public/private code privacy gates.
 
-### 4. Agile Work Items & Kanban Board
-- 3-column Kanban board (**Backlog**, **In Progress**, **Done**) with native HTML5 drag-and-drop.
-- List view with status filter tabs and priority indicators (High, Medium, Low).
-- Global keyboard shortcut (`C`) to quickly create work items from anywhere.
-- Deep-linking from the Home Dashboard metric cards directly into filtered tasks (`?status=in_progress`, `?status=done`).
+### 4. Agile Work Items, Cycles, Modules & Analytics
+- 3-column Kanban board (**Backlog**, **In Progress**, **Done**) with Supabase Realtime sync, live Presence avatars, drag-and-drop, priority/assignee/label/cycle/blocked filters, inline checklists, blocker dependencies, ticket comments, and CSV/JSON import & export (with CSV formula neutralization).
+- Dedicated **Cycles** (with burndown charts), **Modules**, **Team Room** (Realtime chat & scratchpad), **Pomodoro Focus Timer**, **Release Changelog Generator**, and **14-Day Velocity & Hygiene Dashboards** (`/dashboards`).
 
-### 5. Smart Categorized Process Flow Visualizer (`/projects/[id]/diagrams`)
-- Read-only visual diagrams organized into three dedicated categories:
-  - 👤 **User Flow:** End-to-end user journey across the application.
-  - ⚙️ **System Flow:** Internal runtime execution, state transitions, and worker threads.
-  - 🗄️ **Backend & Storage Flow:** Data persistence, cache tiers, and deployment delivery.
-- Includes a **Raw Mermaid Code** drawer with a 1-click copy button for embedding into Markdown documentation.
+### 5. Process Flows & System Architecture (`/diagrams`, `/architecture`)
+- Interactive React Flow visualizer organized into **User Flow**, **System Flow**, and **Backend Flow**, with custom step editor, node runbook inspector, and 1-click Raw Mermaid export.
+- Editable 4-layer System Architecture blueprint and printable/Markdown project telemetry reports.
 
-### 6. Personalized Profile & Pokémon League Titles
-- Client-side image resizer for profile picture uploads (compressed to WebP with 64px Supabase thumbnail sync).
-- Customizable **Pokémon League Title** cosmetic badges:
-  - 🧢 Trainer · 🏅 Gym Leader · 🔬 Professor · 🏆 Champion · 🌟 Elite Four · ⚡ Pokémon · 🚀 Team Rocket · 🧭 Ace Trainer · ⚔️ Rival · 🥋 Battle Legend
-- 10 quick-pick bio suggestions for full-stack developers and systems architects.
+### 6. Production Health Monitoring, Debugger & Deployment Gate
+- `/api/health-check` pings live URLs with a 60-second heartbeat, 12-bar uptime sparkline, and min/avg/max latency telemetry, backed by full IPv4/IPv6 SSRF blocking (`src/lib/ssrf-guard.ts`), pinned-IP DNS-rebinding defense, auth, and rate limiting.
+- **Webhook Dispatcher** (`/api/webhook-alert`) sends authenticated Discord/Slack alerts with 12 KB payload caps and rate limits.
+- **Diagnostics Debugger Dock** (runtime error & non-OK fetch sentinel) and **Pre-Deployment Verification Gate** scorecard.
 
-### 7. Live Local Dev & Git Push Monitor (`/api/local-git-status`)
-- Reads the working tree the dev server runs from — branch, uncommitted files, commits ahead of `origin` — and polls it every 10 seconds while the tab is visible.
-- Amber pulsing banner when commits are waiting, with a 1-click **Copy `git push origin <branch>`** button and the pending commit subjects.
-- Collapsible list of uncommitted files, plus the latest commit sha, subject and age.
-- The route answers `{ isLocal: false }` off localhost, so the deployed app shows a `☁️ Cloud Deployment (Vercel)` badge instead of shelling out to git.
-- **Fleet mode (CW-43):** `?all=true` reads `collab-workspace`, `exam-reviewer-app` and `mastersoft-grade-encoding-assistant` from their folders on the dev machine; `?project=<id>` reads one. The Home dashboard shows a fleet tab bar (`All Fleet` summary grid + one tab per repo, yellow dot when a repo has pending work); a project overview shows only its own repo with its folder path and a `git -C "<path>" push origin <branch>` copy button. A folder only counts if it is itself a git work-tree root, and a repo that is missing on disk is reported as `notFound` rather than an error.
+### 7. Local Dev Fleet Monitor & Source Inspector (Localhost Only)
+- `/api/local-git-status`, `/api/local-git-diff`, `/api/local-git-action`, and `/api/local-source` provide multi-repo git monitoring, live diff inspection, sandboxed file browsing, and 1-click `git push` / `fetch` on your local machine.
+- Completely disabled off localhost (`isLocalRequest` rejects production & Vercel regardless of `Host` header), enforces same-origin `Origin` checks on git actions, strips secret env vars before shelling out to `git`, and blocks sensitive files (`.env*`, `.npmrc`, `id_rsa`, `credentials.json`, `service-account*.json`).
 
 ### 8. Cloud Device Handoff & Memory Vault (`/api/device-handoff`)
-- Packs every `collab-workspace:` key on the device plus a **session memo** into one snapshot and parks it in a server-memory locker under a 6-character code (no I/O/0/1), good for 30 minutes.
-- The other machine types the code, previews the snapshot (device, capture time, memo, key count) and restores it in one click; the vault copy is burned afterwards.
-- `.json` download and import as the durable fallback — a redeploy or cold start clears the in-memory locker.
-- **1-click transfer link (CW-44):** after a push, *Copy 1-Click Link* copies `<origin>/?handoff=<code>`. Opening it on the other device opens the modal on **Receive** with the code already fetched, so only **Restore Snapshot** is left. The parameter is stripped from the address bar immediately. (A link made from `localhost` only works on that machine; use the deployed app's address.)
-- Named devices (Edtech-03 ⇄ Laptop) and a **memory vault log** of the last 12 handoffs with their memos. A restore never overwrites the receiving device's own name or history.
+- Packs workspace state and a session memo into a 6-character code or 1-click transfer link (`/?handoff=<code>`) backed by durable **Supabase `device_handoffs`** (`supabase/device_handoffs.sql`) with owner-only RLS (`user_id = auth.uid()`) and in-memory fallback.
+- Requires verified Supabase JWT off localhost, enforces per-user rate limits and `Cache-Control: private, no-store`, and automatically excludes/rejects `collab-workspace:webhook:*` secrets from snapshots.
 
-### 9. PWA Manifest & Connectivity Sentinel
-- `public/manifest.json` (standalone display, dark theme colors) linked from the root layout metadata.
-- `NetworkStatusBar` listens to the browser `online` / `offline` events: an amber *Offline mode — changes saved locally in browser* pill slides in on disconnect, and a green *Reconnected — cloud sync resumed* pill shows for 4 seconds when the connection returns.
+### 9. Defense-in-Depth Security Architecture
+- **Edge (Cloudflare):** Proxied `www.collabworkspace.dev`, `Full (strict)` SSL, Always Use HTTPS, Minimum TLS `1.2`, TLS `1.3`, Bot Fight Mode, Managed Free WAF + DDoS L7 rules, and Custom WAF rule (`Block Vulnerability Scanners`) dropping `/.git`, `/.env`, `/.svn`, `/wp-*`, `/phpmyadmin`, `/actuator`, and backup-file probes at the edge.
+- **App & Headers (`next.config.ts`):** `AuthGate` (`/login`), strict `CSP`, `HSTS` (`max-age=63072000; includeSubDomains`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `poweredByHeader: false`, and `productionBrowserSourceMaps: false`.
+- **Database (`supabase/security_hardening.sql`):** Row-Level Security on all tables, admin-only project soft-delete trigger, URL `CHECK` constraints, hardened `project_workspace`, and `set search_path = ''` on `set_updated_at`.
 
 ---
 
-## 📁 Project Structure
+## Project Structure
 
-```
+```text
 collab-workspace/
+├── next.config.ts                           # Security headers (CSP/HSTS/XFO), Cache Components, Turbopack
 ├── src/
-│   ├── app/                                 # Next.js App Router routes
+│   ├── app/                                 # Next.js 16 App Router routes
 │   │   ├── api/
-│   │   │   ├── device-handoff/route.ts      # Short-lived cloud locker for device-to-device handoffs
-│   │   │   ├── github-breakdown/route.ts    # GitHub repository parser & task extractor
-│   │   │   ├── health-check/route.ts        # SSRF-guarded production latency pinger
-│   │   │   └── local-git-status/route.ts    # Local-only branch, uncommitted & unpushed commit reader
-│   │   ├── projects/
-│   │   │   └── [id]/
-│   │   │       ├── architecture/page.tsx    # Technical 4-layer system architecture blueprint
-│   │   │       ├── diagrams/page.tsx        # Categorized process flow viewer (User/System/Backend)
-│   │   │       ├── settings/page.tsx        # Project settings & Work item types
-│   │   │       ├── work-items/page.tsx      # Kanban board & task list
-│   │   │       └── page.tsx                 # Project Overview & Tech Stack table
-│   │   ├── settings/page.tsx                # Workspace & user profile settings
-│   │   ├── login/page.tsx                   # Supabase Auth split-screen login page
-│   │   └── page.tsx                         # Interactive command center Home dashboard
-│   ├── components/                          # React client components
-│   │   ├── diagrams/                        # Process flow canvas & custom node types
-│   │   ├── home/                            # Dashboard stats, project cards, health pills
-│   │   ├── projects/                        # Project creation modal & overview layouts
-│   │   ├── settings/                        # Profile editor, avatar resizer, member invites
-│   │   └── work-items/                      # Kanban columns, drag-and-drop, task forms
-│   └── lib/                                 # State management & utilities
-│       ├── auth-context.tsx                 # Supabase Auth provider
-│       ├── profile-context.tsx              # Local & cloud user profile sync
-│       ├── projects-context.tsx             # Project store with localStorage fallback
-│       ├── diagram-storage.ts               # Categorized process flows & Mermaid generator
-│       └── work-items-storage.ts            # Work item persistence & sequence generator
+│   │   │   ├── code-review/route.ts         # Gemini AI diff/PR code review API
+│   │   │   ├── code-review/chat/route.ts    # Follow-up Q&A chat on saved reviews
+│   │   │   ├── device-handoff/route.ts      # Authenticated Supabase + fallback handoff vault
+│   │   │   ├── github-activity/route.ts     # Live commits, PRs, branches & deployments
+│   │   │   ├── github-breakdown/route.ts    # GitHub repo parser, stack & scaffold extractor
+│   │   │   ├── health-check/route.ts        # SSRF-guarded, pinned-IP latency pinger
+│   │   │   ├── local-git-action/route.ts    # Origin-checked local git push/fetch executor
+│   │   │   ├── local-git-diff/route.ts      # Local working-tree & staged diff reader
+│   │   │   ├── local-git-status/route.ts    # Local multi-repo fleet git status reader
+│   │   │   ├── local-source/route.ts        # Read-only sandboxed local source inspector
+│   │   │   └── webhook-alert/route.ts       # Authenticated Discord/Slack webhook relay
+│   │   ├── projects/[id]/
+│   │   │   ├── architecture/page.tsx        # Editable 4-layer architecture blueprint
+│   │   │   ├── cycles/page.tsx              # Sprint cycles & burndown charts
+│   │   │   ├── dashboards/page.tsx          # 14-day velocity & hygiene analytics
+│   │   │   ├── diagrams/page.tsx            # React Flow categorized process flows
+│   │   │   ├── modules/page.tsx             # Feature modules & epics
+│   │   │   ├── reviews/page.tsx             # AI Code Review & cloud-synced chat
+│   │   │   ├── settings/page.tsx            # Project settings, re-analyze & types
+│   │   │   ├── source/page.tsx              # Local source & git diff inspector
+│   │   │   ├── work-items/page.tsx          # Realtime Kanban board & list view
+│   │   │   └── page.tsx                     # Project Overview & Tech Stack table
+│   │   ├── inbox/page.tsx                   # Activity inbox
+│   │   ├── login/page.tsx                   # Supabase Auth split-screen login
+│   │   ├── settings/page.tsx                # Workspace, profile & member invites
+│   │   ├── trash/page.tsx                   # Soft-deleted items recovery
+│   │   └── page.tsx                         # Command Center Home dashboard
+│   ├── components/                          # Modular React client components
+│   └── lib/                                 # Contexts, storage, SSRF/review guards & sync engines
 ├── supabase/
 │   ├── schema.sql                           # Core PostgreSQL schema & RLS policies
-│   ├── invite.sql                           # Teammate invitation procedures
-│   └── projects.sql                         # Multi-project columns migration
-└── public/                                  # Static icons and assets
+│   ├── invite.sql                           # Teammate invitation RPCs
+│   ├── projects.sql                         # Multi-project columns migration
+│   ├── realtime.sql                         # Realtime publication setup
+│   ├── code_reviews.sql                     # Cloud-synced AI code reviews table & RLS
+│   ├── device_handoffs.sql                  # Owner-scoped device handoff table & RLS
+│   └── security_hardening.sql               # Admin-only delete trigger, URL checks & hardened funcs
+├── tests/                                   # 7 node:test suites (125 automated tests)
+└── public/                                  # PWA manifest & static assets
 ```
 
 ---
 
-## 📋 Initial Roadmap Tasks
+## Roadmap Milestones
 
-| Key | Title | Status | Priority |
-|---|---|---|---|
-| `CW-1` | Real-time Supabase Realtime channel listener for multi-user Kanban sync | Done | High |
-| `CW-2` | Automated GitHub commit and pull request activity widget in project overview | Done | Medium |
-| `CW-3` | Workspace-level member role permissions (Admin vs Member granular gates) | Done | Medium |
-| `CW-4` | Export project telemetry and architecture blueprint as printable PDF report | Done | Low |
-| `CW-5` | Plug & Play GitHub repo breakdown and auto-task generation | Done | High |
-| `CW-6` | Command Palette (Ctrl+K / Cmd+K) for instant project, ticket, and diagram navigation | Done | High |
-| `CW-7` | Automated Uptime History Sparkline & Webhook Alerts (Discord/Slack) on health check failure | Done | High |
-| `CW-8` | GitHub PR & Deployment Environment Statuses (Vercel preview links) in Commit Stream | Done | Medium |
-| `CW-9` | Kanban Keyboard Shortcuts, Due Dates, and Sub-task Checklists on Work Items | Done | Medium |
-| `CW-10` | Cross-Project Portfolio Command Center on the Home Dashboard | Done | High |
-| `CW-11` | Inline Kanban Sub-tasks, Color-Coded Type Labels, and Target Due Dates | Done | Medium |
-| `CW-12` | Discord/Slack Webhook Alerts and In-App Activity Feed Bell | Done | High |
-| `CW-13` | Interactive Architecture & Flowchart Node Inspector with Runbook Notes | Done | Medium |
-| `CW-14` | Project Analytics & Velocity Dashboard with pure-SVG charts | Done | Medium |
-| `CW-15` | Dark Mode Theme Switcher: Poké-Center Light vs. Silph Co. Dark | Done | Low |
-| `CW-16` | Sprint Cycles & Iteration Planner (/projects/[id]/cycles) | Done | High |
-| `CW-17` | Functional Feature Epics & Architecture Modules (/projects/[id]/modules) | Done | High |
-| `CW-18` | Live Project Scratchpad & Realtime Team Room dock | Done | Medium |
-| `CW-19` | 1-Click CSV & JSON Bulk Import and Export on Work Items | Done | Medium |
-| `CW-20` | Git Commit Linking & PR Direct Resolver on Work Items | Done | Medium |
-| `CW-21` | Cloud-to-Local read-through sync for Home Portfolio and Command Palette | Done | High |
-| `CW-22` | Sprint Burndown Chart with automated completion timestamps on Cycles | Done | High |
-| `CW-23` | Interactive Flowchart Step Editor for custom user, system, and backend flows | Done | Medium |
-| `CW-24` | Kanto Gym Badge Case & Engineering XP gamification system | Done | Low |
-| `CW-25` | 1-Click Full Workspace Snapshot Backup and Restore (.json) | Done | Medium |
-| `CW-26` | Pomodoro Focus Timer dock linked to active Kanban work items | Done | Medium |
-| `CW-27` | Interactive System Architecture Layer Editor (/projects/[id]/architecture) | Done | Medium |
-| `CW-28` | Release Changelog & Semantic Version Tag Generator with Markdown export | Done | Medium |
-| `CW-29` | Ticket Blocker Dependencies (⛔ Blocked by) and in-ticket comment logs | Done | Medium |
-| `CW-30` | Pokédex Dossier 5-axis technical radar and fleet technology matrix | Done | Medium |
-| `CW-31` | Daily Standup & Executive Digest Generator on Home Dashboard | Done | Medium |
-| `CW-32` | Global Keyboard Shortcut Cheat-sheet (?) and milestone celebration burst | Done | Low |
-| `CW-33` | Two-row sidebar trainer footer so the display name and role badge are never cramped | Done | Medium |
-| `CW-34` | Collapsible Workspace Roadmap grid showing the six newest milestones | Done | Low |
-| `CW-35` | Collapsible desktop sidebar toggle for full-width boards and diagrams | Done | Low |
-| `CW-36` | Label and Cycle filter dropdowns on the Work Items toolbar | Done | Medium |
-| `CW-37` | Priority, Assignee and Blocked-only filters with sort order on the Work Items toolbar | Done | Medium |
-| `CW-38` | 60-second health heartbeat with re-check button and latency telemetry popover | Done | High |
-| `CW-39` | 1-click Assign Tickets pickers on Cycle and Module cards | Done | Medium |
-| `CW-40` | Deep-dive engineering analytics: 14-day velocity, cycle and module progress, hygiene scorecard | Done | Medium |
-| `CW-41` | Live local dev & git push monitor with unpushed-commit banner and 1-click push command | Done | High |
-| `CW-42` | Cloud Device Handoff & Memory Vault for office-PC to laptop session transfer | Done | High |
-| `CW-43` | Fleet multi-repo local dev & git monitor across collab-workspace, exam-reviewer-app and the grade assistant | Done | High |
-| `CW-44` | 1-click shareable transfer link and auto-receive URL handler for Device Handoff | Done | Medium |
-| `CW-45` | PWA manifest and real-time offline/online connectivity sentinel banner | Done | Medium |
-| `CW-46` | Durable Supabase Device Handoff Table with automatic in-memory fallback for cold starts | Done | High |
-| `CW-47` | Vercel Edge Caching & API Rate-Limit Armor for GitHub and health telemetry | Done | Medium |
-| `CW-48` | Dual Environment Switcher: Production vs Staging/Testing mode with localStorage persistence | Done | High |
-| `CW-49` | Read-only Local Source Code Inspector with sandboxed file tree and code viewer | Done | High |
-| `CW-50` | System Runtime Error Sentinel & Diagnostics Debugger Dock with 1-click Copy Diagnostic | Done | High |
-| `CW-51` | Pre-Deployment Verification Gate & Inspection Scorecard with copyable release checklist | Done | High |
-| `CW-52` | Live Git Diff & Staged Changes Viewer in Source Code Inspector | Done | High |
-| `CW-53` | Staging Feature Verification & Automated Smoke Test Harness | Done | High |
-| `CW-54` | Pre-Deployment Gate & Debugger Webhook Dispatcher for Discord and Slack | Done | High |
-| `CW-55` | Movable Projects & Dynamic Fleet Reordering with Drag-and-Drop and Pin to Top | Done | High |
-| `CW-56` | Sandboxed Local Git Action Executor with 1-Click Push and Remote Fetch | Done | High |
+All 56 core roadmap items (`CW-1` through `CW-56`) plus post-roadmap engineering upgrades are shipped:
+
+- **Core Platform (`CW-1` – `CW-40`):** Realtime Kanban & Presence, GitHub activity/breakdown, Command Palette (`Ctrl+K`), uptime telemetry & Discord/Slack webhooks, Cycles & Modules, Team Room, burndown & velocity dashboards, Architecture/Flowchart editors, Changelog generator, Pokédex Dossier, and Pomodoro Focus dock.
+- **Local Dev & Cloud Sync (`CW-41` – `CW-56`):** Multi-repo Fleet Git Monitor, Cloud Device Handoff & 1-Click Transfer Links, PWA Offline Sentinel, Vercel Edge Caching, Dual Environment Switcher, Sandboxed Local Source & Diff Inspector, Diagnostics Debugger Dock, Pre-Deployment Gate, Movable Projects, and Sandboxed Git Actions.
+- **Post-Roadmap Upgrades (Nov – Dec 2026):**
+  - Production `AuthGate` & custom domain launch (`https://www.collabworkspace.dev`)
+  - Obsidian dark theme, private GitHub repo import, and GitHub stack/module/cycle scaffolder + Project Settings re-analysis
+  - Next.js `16.4.6` security upgrade + built-in `node:test` test suite (125 tests)
+  - **AI Code Review Phases 1–4:** Gemini review engine, work-item actions, follow-up Q&A chat, and Supabase cross-device cloud sync
+  - **Priority 1 Security Hardening + Cloudflare Edge Hardening:** JWT/RLS enforcement on handoffs, full IPv4/IPv6 SSRF + pinned-IP guard on health checks, authenticated rate-limited webhooks & AI reviews, prod `Host`-spoofing protection, Next.js CSP/HSTS/XFO headers, and Cloudflare `Full (strict)` SSL + Bot Fight Mode + Custom WAF
 
 ---
 
-## 🏃 Running Locally
+## Running Locally
 
 ```bash
 # 1. Clone repository
@@ -201,12 +151,22 @@ npm install
 
 # 3. Configure environment
 cp .env.example .env.local
-# Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (optional for local preview mode)
+# Required for cloud sync / auth (optional for local preview mode):
+#   NEXT_PUBLIC_SUPABASE_URL
+#   NEXT_PUBLIC_SUPABASE_ANON_KEY
+# Optional server-only keys:
+#   GEMINI_API_KEY, REVIEW_MODEL, ALLOWED_REVIEW_EMAILS
+#   GITHUB_TOKEN (localhost fallback only unless GITHUB_TOKEN_ALLOW_REMOTE=true)
 
-# 4. Start Turbopack development server
+# 4. Start development server (binds 127.0.0.1 by default)
 npm run dev
+
+# 5. Run verification gates
+npm test          # 125 automated tests (node:test)
+npm run lint      # ESLint
+npm run build     # Production Next.js Turbopack build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) in your browser.
 
-> **Shared Wi-Fi:** use `npm run dev:local` instead. It binds to `127.0.0.1` only; plain `npm run dev` is reachable from other devices on your network (handy for phone testing), including the localhost-only routes such as Git push.
+> **Phone / LAN testing:** `npm run dev` (and `npm run dev:local`) binds to `127.0.0.1` only so localhost-only routes (Git status/push, Source Inspector) are not exposed on shared Wi-Fi. Use `npm run dev:lan` only on a trusted private network when you need to test from another device.

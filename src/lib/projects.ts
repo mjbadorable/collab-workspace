@@ -80,21 +80,24 @@ export const COLLAB_WORKSPACE_PROJECT: ProjectRecord = {
   name: "Collab Workspace (DevOps Portal)",
   identifier: "CW",
   description:
-    "Collaborative engineering control plane and monitoring dashboard with real-time health checks, plug-and-play GitHub breakdowns, and categorized process flows.",
+    "Cloud-ready & local-first DevOps control plane with Realtime Kanban, GitHub repo breakdown, AI code review with cloud sync, fleet git monitoring, and Cloudflare + Next.js edge security.",
   icon: "pokeball",
   is_public: true,
   github_url: "https://github.com/mjbadorable/collab-workspace",
   live_url: "https://www.collabworkspace.dev",
   functions: [
-    "Multi-project monitoring and control plane with dynamic sidebar trees",
-    "Plug-and-play GitHub repository breakdown with auto-generated tasks and stack detection",
-    "Real-time production health monitoring with latency telemetry and SSRF guards",
-    "Agile work items with 3-column Kanban board, list view, and HTML5 drag-and-drop",
-    "Smart categorized process flow visualizer (User Flow, System Flow, Backend Flow)",
-    "Personalized profile management with Pokémon League titles and photo upload",
+    "Multi-project control plane with collapsible sidebar, Command Palette (Ctrl+K), Cycles, Modules, and 14-day velocity dashboards",
+    "Plug-and-play public & private GitHub breakdown with stack detection, starter modules/cycles, and live commit/PR streams",
+    "AI Code Review & follow-up Q&A chat (Gemini API) with 1-click work-item creation and Supabase cross-device cloud sync",
+    "Real-time Kanban collaboration (Supabase Realtime + Presence), Team Room, and categorized React Flow process diagrams",
+    "SSRF-guarded production health telemetry, authenticated Discord/Slack webhook alerts, Debugger Dock, and Deployment Gate",
+    "Localhost-only fleet git monitor, live diff & source inspector, and owner-scoped Supabase Cloud Device Handoff",
+    "Defense-in-depth security: AuthGate, Supabase RLS, Next.js CSP/HSTS/XFO headers, and Cloudflare Full (strict) SSL + Bot Fight Mode + Custom WAF",
   ],
-  frontend_stack: "Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, React Flow (@xyflow/react), Lucide Icons",
-  backend_stack: "Supabase PostgreSQL, Row-Level Security (RLS), Supabase Auth, Browser LocalStorage Fallback",
+  frontend_stack:
+    "Next.js 16.4 (App Router, Turbopack, Cache Components), React 19, TypeScript 5, Tailwind CSS v4, React Flow (@xyflow/react), Lucide Icons",
+  backend_stack:
+    "Supabase (PostgreSQL, Auth, RLS, Realtime), Google Gemini API, Vercel, Cloudflare (Full strict SSL, Bot Fight Mode, WAF), Node.js Test Runner, localStorage Fallback",
   lead: "Marvin Jhay Adorable",
   created_at: "2026-10-26T00:00:00.000Z",
 };

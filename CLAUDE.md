@@ -10,7 +10,7 @@
 - **Strict Input Validation & SSRF Guards:** Validate all Next.js API route inputs server-side (URLs, repo `owner/repo` patterns, tokens). Keep strict host allowlists (`api.github.com`, `raw.githubusercontent.com`) on GitHub routes and SSRF guards on `/api/health-check`.
 - **Private Repo & Token Hygiene:** Never put user-supplied GitHub PATs in URL query strings, `localStorage`, or logs (`POST` body only, `Cache-Control: private, no-store` for private/authenticated responses). Keep the server `GITHUB_TOKEN` env fallback restricted to `localhost` unless `GITHUB_TOKEN_ALLOW_REMOTE=true` is explicitly set.
 - **Secrets Isolation:** Never hardcode keys or expose server secrets (`SUPABASE_SERVICE_ROLE_KEY`, `GITHUB_TOKEN`, webhook secrets) with `NEXT_PUBLIC_`. Keep `.env.local` git-ignored.
-- **Local Dev Binding:** `npm run dev` listens on all network interfaces (for phone testing), and localhost-only routes (including Git push) trust the `Host` header, so on shared Wi-Fi use `npm run dev:local` (binds to `127.0.0.1` only).
+- **Local Dev Binding:** `npm run dev` (and `npm run dev:local`) binds to `127.0.0.1` by default, and `isLocalRequest` disables local-only shortcuts in production/Vercel regardless of the `Host` header. Use `npm run dev:lan` only on a trusted private network for phone testing.
 - **Supabase Schema Cache:** When modifying `supabase/projects.sql` or other tables, keep DDL idempotent (`if not exists`) and end with `notify pgrst, 'reload schema';`.
 
 ## Security Audit & Fix Triggers
