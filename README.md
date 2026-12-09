@@ -14,6 +14,32 @@ Instead of coupling sub-projects into a monorepo, the portal acts as an independ
 
 ---
 
+## Screenshots
+
+| Engineering Command Center (`/`) | Project Overview & Live Activity (`/projects/[id]`) |
+| :---: | :---: |
+| ![Collab Workspace Command Center](docs/screenshots/01-home.png) | ![Collab Workspace Project Overview](docs/screenshots/02-overview.png) |
+
+| AI Code Review & Follow-Up Chat (`/reviews`) | Interactive Process Flowcharts (`/diagrams`) |
+| :---: | :---: |
+| ![Collab Workspace AI Code Review](docs/screenshots/03-code-review.png) | ![Collab Workspace Flowcharts](docs/screenshots/04-diagrams.png) |
+
+---
+
+## System Architecture & Process Flow
+
+```mermaid
+flowchart LR
+  U["Developer / Collaborator"] --> UI["Next.js 16 App Router UI (Obsidian Dark & Light)"]
+  UI -->|"Local Preview (127.0.0.1)"| LS["Browser localStorage + Sandboxed Local Git/Source APIs"]
+  UI -->|"Production AuthGate + Verified JWT"| SB["Supabase (PostgreSQL + RLS + Realtime WebSockets)"]
+  UI -->|"POST /api/code-review & /chat"| AI["Google Gemini API (30 KB Diff Cap + Privacy Guard)"]
+  UI -->|"GET/POST GitHub APIs"| GH["GitHub REST API (Public & Private PAT Breakdown)"]
+  CF["Cloudflare Edge (Full Strict SSL + Bot Fight + WAF)"] --> VC["Vercel Deployment (CSP + HSTS + XFO)"] --> UI
+```
+
+---
+
 ## Tech Stack & Architecture
 
 | Layer | Technologies Used | Key Responsibilities & Capabilities |
